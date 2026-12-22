@@ -133,5 +133,5 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; font-size: 14.
   .toc { position: static; columns: 2; border-bottom: 1px solid var(--line); padding-bottom: 18px; }
   .toc b { column-span: all; }
 }
-@media (max-width: 460px) { .wrap { padding-left: 20px; padding-right: 20px; } .log li { grid-template-columns: 1fr; gap: 0; } .guide h1 { font-size: 34px; } }
+@media (max-width: 460px) { .top nav { gap: 18px; } .top nav a[href$="#password"] { display: none; } .wrap { padding-left: 20px; padding-right: 20px; } .log li { grid-template-columns: 1fr; gap: 0; } .guide h1 { font-size: 34px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
