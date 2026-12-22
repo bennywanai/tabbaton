@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { newId, type Store } from './store.ts';
+import { parseTotp } from './totp.ts';
 
 export type Sealed = { iv: string; data: string; tag: string };
 export type Entry = {
@@ -10,6 +11,8 @@ export type Entry = {
   password: string;
   /** 以后不用再问就可以用这条账号登录的 AI。 */
   allow: string[];
+  /** 验证器的动态码密钥，可以没有。 */
+  totp?: string;
   updatedAt: number;
 };
 
@@ -129,10 +132,12 @@ export class Vault {
   forOrigin(origin: string) { return this.list().filter((e) => sameLogin(e.origin, origin)); }
 
   /** 同网站同用户名则更新密码，否则新增。 */
-  put(origin: string, username: string, password: string): Entry {
-    if (!password) throw new Error('密码不能为空');
+  put(origin: string, username: string, password: string, totp?: string): Entry {
     const old = this.forOrigin(origin).find((e) => e.username === username);
-    const e: Entry = { id: old?.id ?? newId(), origin: old?.origin ?? origin, username, password, allow: old?.allow ?? [], updatedAt: Date.now() };
+    password ||= old?.password ?? '';
+    if (!password) throw new Error('密码不能为空');
+    if (totp) parseTotp(totp);
+    const e: Entry = { id: old?.id ?? newId(), origin: old?.origin ?? origin, username, password, allow: old?.allow ?? [], totp: totp === undefined ? old?.totp : totp || undefined, updatedAt: Date.now() };
     this.#write(e);
     return e;
   }

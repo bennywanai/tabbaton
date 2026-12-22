@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import qr from 'qrcode-terminal';
 import { config } from './config.ts';
 
@@ -20,6 +20,14 @@ async function admin(path: string, body?: unknown) {
   const data: any = await res.json();
   if (!res.ok) fail(data.error);
   return data;
+}
+const backup = (file: string) => { mkdirSync(dirname(file), { recursive: true }); if (existsSync(file)) copyFileSync(file, `${file}.before-tabbaton`); };
+function addJson(file: string, server: object): string {
+  const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  backup(file);
+  data.mcpServers = { ...data.mcpServers, tabbaton: server };
+  writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+  return file;
 }
 function fail(msg: string): never { console.error(msg); process.exit(1); }
 
@@ -88,6 +96,33 @@ Codex（写入 ~/.codex/config.toml）：
   tool_timeout_sec = 90`);
     break;
   }
+  case 'connect': {
+    const clients: Record<string, { name: string; add: (url: string, token: string) => string }> = {
+      claude: { name: 'Claude Code', add: (url, token) => {
+        execFileSync('claude', ['mcp', 'add', '--scope', 'user', '--transport', 'http', 'tabbaton', url, '--header', `Authorization: Bearer ${token}`], { stdio: 'ignore' });
+        return 'Claude Code 的用户设置';
+      } },
+      codex: { name: 'Codex', add: (url, token) => {
+        const file = join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'config.toml');
+        if (existsSync(file) && /^\s*\[mcp_servers\.tabbaton\]/m.test(readFileSync(file, 'utf8'))) throw new Error('exists');
+        backup(file);
+        appendFileSync(file, `\n[mcp_servers.tabbaton]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }\ntool_timeout_sec = 90\n`, { mode: 0o600 });
+        return file;
+      } },
+      cursor: { name: 'Cursor', add: (url, token) => addJson(join(homedir(), '.cursor/mcp.json'), { url, headers: { Authorization: `Bearer ${token}` } }) },
+      gemini: { name: 'Gemini CLI', add: (url, token) => addJson(join(homedir(), '.gemini/settings.json'), { httpUrl: url, headers: { Authorization: `Bearer ${token}` }, timeout: 90_000 }) },
+    };
+    const c = Object.hasOwn(clients, args[0] ?? '') ? clients[args[0]!]! : fail(`用法：connect <${Object.keys(clients).join(' | ')}>\n其他支持 MCP 的工具用 agent <名字>，按显示的地址和密钥填写。`);
+    if (args[0] === 'claude') try { execFileSync('claude', ['--version'], { stdio: 'ignore' }); } catch { fail('没有找到 claude 命令，先安装 Claude Code'); }
+    const { token, id } = await admin('agent', { name: c.name });
+    try {
+      console.log(`已接入 ${c.name}，写在 ${c.add(`http://127.0.0.1:${config.agentPort}/mcp`, token)}。重新打开它就能用。`);
+    } catch {
+      await admin('agent-remove', { id }); // 没接上就不留下没用的密钥；报错里可能带密钥，不显示
+      fail(`没有接上。如果 ${c.name} 里已经有 tabbaton，先移除它再试。`);
+    }
+    break;
+  }
   case 'status': {
     const s = await admin('status');
     console.log(`标签页：${s.tabs}\n密码库：${s.vault}\n手机：${s.phones.join('、') || '无'}\nAI：${s.agents.join('、') || '无'}\n手机网址：${phoneUrl() ?? '还没有设置 tailscale serve'}`);
@@ -128,7 +163,8 @@ Codex（写入 ~/.codex/config.toml）：
   install          安装为后台服务并启动
   uninstall        停止并取消后台服务（保留数据）
   start            在当前窗口运行
+  connect <工具>   接入 claude、codex、cursor 或 gemini
   pair             显示手机网址和配对码
-  agent <名字>     添加一个 AI，并显示它的接入命令
+  agent <名字>     给其他 AI 工具生成地址和密钥
   status           查看状态`);
 }

@@ -135,11 +135,13 @@ export function pageLib() {
   };
 
   /** 滚动到可见并返回点击位置；被别的东西挡住时说明是什么。 */
-  async function locate(id: number) {
+  async function locate(id: number, scroll = true) {
     const el = byRef(id);
     if (!el) return { error: 'stale' };
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    await new Promise((r) => setTimeout(r, 60));
+    if (scroll) {
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      await new Promise((r) => setTimeout(r, 60));
+    }
     const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
     if (!rects.length) return { error: 'hidden' };
     let blocker = '';
@@ -236,6 +238,18 @@ export function pageLib() {
     if (pw) { secrets.add(new WeakRef(pw)); setValue(pw, password); }
     return { username: !!(user && username), password: !!pw };
   }
+  /** 填动态验证码：一个输入框，或每格一个数字的几个小框。 */
+  function fillCode(origins: string[], code: string) {
+    if (!origins.includes(location.origin)) return 'origin';
+    const all = [...document.querySelectorAll<HTMLInputElement>('input')].filter((e) => ['text', 'tel', 'number', 'password'].includes(e.type) && visible(e) && !e.disabled && !e.readOnly);
+    const cells = all.filter((e) => e.maxLength === 1);
+    if (cells.length === code.length) { cells.forEach((e, i) => setValue(e, code[i]!)); return 'ok'; }
+    const one = all.find((e) => e.autocomplete === 'one-time-code')
+      ?? all.find((e) => e.type !== 'password' && /otp|totp|2fa|mfa|one.?time|verif|auth.*code|验证码|动态码|驗證碼/i.test(`${e.name} ${e.id} ${e.placeholder} ${nameOf(e)}`));
+    if (!one) return 'none';
+    setValue(one, code);
+    return 'ok';
+  }
   const isSecret = (el: HTMLInputElement) => [...secrets].some((r) => r.deref() === el);
   function markSecrets() {
     for (const el of document.querySelectorAll<HTMLInputElement>('input[type=password]')) if (el.value && !isSecret(el)) secrets.add(new WeakRef(el));
@@ -251,6 +265,25 @@ export function pageLib() {
     return { present, exposed };
   }
 
+  /** 给确认规则用：这个元素叫什么；没有编号时，取按回车会触发的提交按钮。 */
+  function label(id?: number, submit = false): string {
+    if (id !== undefined && !submit) { const el = byRef(id); return el ? nameOf(el) || clean((el.closest('button,a,[role=button]') as HTMLElement | null)?.innerText) : ''; }
+    let el: Element | null = id !== undefined ? byRef(id) : document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    if (!el) return '';
+    if (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement) return nameOf(el);
+    const f = (el as HTMLInputElement).form;
+    const b = f && [...f.elements].find((x) => (x instanceof HTMLButtonElement || x instanceof HTMLInputElement) && ['submit', 'image'].includes(x.type));
+    return b ? nameOf(b as HTMLElement) : '';
+  }
+  function labelAt(x: number, y: number): string {
+    const el = deepFromPoint(x, y)?.closest('button,a,input,[role=button],[onclick]') as HTMLElement | null | undefined;
+    return el ? nameOf(el) : '';
+  }
+  const isSelect = (id: number) => byRef(id) instanceof HTMLSelectElement;
+  const element = (id: number) => byRef(id);
+  const pageText = () => getSelection()?.toString().trim() || (document.body?.innerText ?? '').slice(0, 100_000);
+
   // 记下正在输入的账号密码，登录后问用户要不要保存。只发给本服务，网页看不到。
   const report = (e: Event) => {
     const el = e.composedPath()[0];
@@ -260,5 +293,5 @@ export function pageLib() {
   };
   addEventListener('input', report, true);
 
-  g.__th = { snapshot, locate, focusForTyping, choose, chooseIndex, fields, fill, markSecrets, secretState };
+  g.__th = { snapshot, locate, focusForTyping, choose, chooseIndex, fields, fill, fillCode, label, labelAt, isSelect, element, pageText, markSecrets, secretState };
 }

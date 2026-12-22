@@ -87,6 +87,7 @@ function show(next) {
   root.replaceChildren(next.el);
   next.enter?.();
   next.update?.();
+  autoSheets(); // 点进来时已经有请求在等，马上显示
 }
 function route() {
   const tab = /tab=(t\d+)/.exec(location.hash)?.[1];
@@ -158,18 +159,22 @@ function setupScreen() {
 }
 
 // ==================== 首页 ====================
-const requestText = (r) => r.kind === 'handoff' ? r.reason : r.kind === 'login' ? `想用 ${r.username} 登录 ${host(r.origin)}` : `想登录 ${host(r.origin)}，需要解锁密码库`;
+const requestText = (r) => ({
+  handoff: r.reason, ask: r.reason, login: `想用 ${r.username} 登录 ${host(r.origin)}`, unlock: `想登录 ${host(r.origin)}，需要解锁密码库`,
+  site: `想使用 ${host(r.origin)}`, confirm: `想点“${r.reason}”`, upload: `想上传文件到 ${host(r.origin)}`,
+})[r.kind];
 const target = (s) => {
   s = s.trim();
   return /^[a-z]+:\/\//i.test(s) || /^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#].*)?$/i.test(s) ? s : `https://www.google.com/search?q=${encodeURIComponent(s)}`;
 };
 function home() {
   const calls = h('div', { class: 'stack' });
+  const pause = iconBtn('pause', '暂停所有 AI', () => safely(call('pause', { on: true }).then(() => toast('所有 AI 都暂停了'))), 'round');
   const grid = h('div', { class: 'tabs' });
   const cards = new Map();
   const input = h('input', { name: 'q', placeholder: '搜索或输入网址', 'aria-label': '搜索或输入网址', enterKeyHint: 'go', autocapitalize: 'off', autocorrect: 'off', autocomplete: 'off', spellcheck: false });
   const el = h('div', { class: 'page home' },
-    h('div', { class: 'scroll' }, h('header', {}, h('h1', {}, '浏览器'), h('div', { class: 'row' }, iconBtn('key', '账号密码', () => vaultSheet(), 'round'), iconBtn('gear', '设置', () => settingsSheet(), 'round'))), calls, grid),
+    h('div', { class: 'scroll' }, h('header', {}, h('h1', {}, '浏览器'), h('div', { class: 'row' }, pause, iconBtn('log', '操作记录', () => logSheet(), 'round'), iconBtn('key', '账号密码', () => vaultSheet(), 'round'), iconBtn('gear', '设置', () => settingsSheet(), 'round'))), calls, grid),
     h('div', { class: 'bar' }, h('form', { onsubmit: (e) => {
       e.preventDefault();
       const q = input.value;
@@ -177,6 +182,7 @@ function home() {
       input.blur();
       safely(call('open', { url: target(q) }).then((id) => openWhenReady(id)));
     } }, input, h('button', { class: 'btn main', 'aria-label': '打开' }, icon('go')))));
+  el.querySelector('.scroll').append(h('div', { class: 'row' }, btn('隐私标签页', () => privateSheet(), 'small'), btn('下载的文件', () => downloadsSheet(), 'small')));
   let timer, busy = false;
   const thumbs = async () => {
     if (busy || document.hidden || !online()) return;
@@ -189,7 +195,9 @@ function home() {
     enter() { timer = setInterval(() => { for (const t of state.tabs) if (t.agent) t.agent.ago += 3000; this.update(); thumbs(); }, 3000); },
     leave() { clearInterval(timer); },
     update() {
-      calls.replaceChildren(...state.requests.map((r) => h('button', { class: 'call', onclick: () => go(`#tab=${r.tab}`) }, h('div', {}, h('b', {}, `${r.agent} 需要你`), h('p', {}, requestText(r))))));
+      pause.hidden = state.paused;
+      calls.replaceChildren(...(state.paused ? [h('div', { class: 'call' }, h('div', { class: 'row' }, h('b', { class: 'grow' }, '所有 AI 已暂停'), btn('让 AI 继续', () => safely(call('pause', { on: false })), 'small main')))] : []),
+        ...state.requests.map((r) => h('button', { class: 'call', onclick: () => { if (r.tab) go(`#tab=${r.tab}`); else { skipped.delete(r.id); autoKey = null; autoSheets(); } } }, h('div', {}, h('b', {}, `${r.agent} 需要你`), h('p', {}, requestText(r))))));
       let added = false;
       for (const [id, c] of cards) if (!state.tabs.some((t) => t.id === id)) { c.el.remove(); cards.delete(id); }
       for (const t of state.tabs) {
@@ -203,13 +211,21 @@ function home() {
           added = true;
         }
         c.name.textContent = t.title || host(t.url) || '新标签页';
-        c.who.textContent = t.control === 'human' ? '你在操作' : t.agent && t.agent.ago < 15000 ? `${t.agent.name} 正在${t.agent.doing}` : host(t.url);
+        c.who.textContent = (t.private ? '隐私 · ' : '') + (t.control === 'human' ? '你在操作' : t.agent && t.agent.ago < 15000 ? `${t.agent.name} 正在${t.agent.doing}` : host(t.url));
       }
       grid.querySelector('.empty')?.remove();
       if (!state.tabs.length) grid.append(h('div', { class: 'empty', style: 'grid-column:1/-1' }, h('b', {}, '还没有打开的网页'), h('p', { class: 'dim' }, '在下面输入网址，或让 AI 打开一个。')));
       if (added) thumbs();
     },
   };
+}
+function privateSheet() {
+  openSheet('隐私标签页', h('p', { class: 'dim' }, '不带已有的登录状态，关掉后不保留登录和浏览记录。下载的文件会留下。'), form([field('网址或搜索', { name: 'q', enterKeyHint: 'go', autocomplete: 'off' })], '打开', async (v) => {
+    if (!v.q.trim()) return;
+    const id = await call('open', { url: target(v.q), private: true });
+    closeSheet();
+    openWhenReady(id);
+  }));
 }
 function openWhenReady(id) {
   const until = Date.now() + 4000;
@@ -451,6 +467,9 @@ function viewer(id) {
   function moreSheet() {
     const t = tab(), item = (label, f) => h('button', { class: 'item', onclick: () => { closeSheet(); f(); } }, label);
     openSheet('更多', h('div', { class: 'list' },
+      item(t.notes ? `给 AI 留言（${t.notes} 条还没送到）` : '给 AI 留言', () => noteSheet(id)), item('复制页面文字', () => textSheet()),
+      item('下载的文件', () => downloadsSheet()), item('操作记录', () => logSheet(id))),
+    h('div', { class: 'list' },
       item('刷新', () => act('nav', { to: 'reload' })), item('前进', () => act('nav', { to: 'forward' })),
       item(t.mode === 'phone' ? '切换为电脑版页面' : '切换为手机版页面', () => act('mode', { mode: t.mode === 'phone' ? 'desktop' : 'phone' })),
       item('复制网址', () => navigator.clipboard.writeText(t.url).then(() => toast('已复制'), () => toast('复制失败')))),
@@ -458,6 +477,7 @@ function viewer(id) {
   }
 
   function updateStrip() {
+    if (state.paused && tab().control !== 'human') return pausedStrip();
     const t = tab(), r = handoff(), other = state.requests.find((x) => x.tab === id && x.kind !== 'handoff');
     const busy = t.agent && t.agent.ago < 15000;
     const parts = t.control === 'human'
@@ -470,6 +490,13 @@ function viewer(id) {
     stripKey = key;
     strip.className = `strip ${parts.cls}`;
     strip.replaceChildren(h('span', { class: 'dot' }), h('span', { class: 'what grow' }, parts.text), ...parts.buttons.map(([l, f, c = '']) => btn(l, f, `small ${c}`)));
+  }
+
+  function pausedStrip() {
+    if (stripKey === 'paused') return;
+    stripKey = 'paused';
+    strip.className = 'strip';
+    strip.replaceChildren(h('span', { class: 'dot' }), h('span', { class: 'what grow' }, '所有 AI 已暂停'), btn('让 AI 继续', () => act('pause', { on: false }), 'small'), btn('接管', () => act('take'), 'small main'));
   }
 
   const size = () => ({ width: stage.clientWidth, height: stage.clientHeight, dpr: devicePixelRatio });
@@ -516,6 +543,7 @@ function viewer(id) {
     message(m) {
       if (m.t === 'fields') fields = m.list;
       if (m.t === 'busy') nudge();
+      if (m.t === 'chooser') { closeKeyboard(); chooserSheet(m.multiple); }
       if (m.t === 'pointer') {
         const b = base(), s = b.s * zoom.s;
         const p = h('div', { class: 'ptr', style: `left:${m.x * s + b.x + zoom.x}px;top:${m.y * s + b.y + zoom.y}px`, onanimationend: () => p.remove() });
@@ -532,7 +560,7 @@ function autoSheets() {
   if (!state.vault.exists || !screen?.el.isConnected) return;
   const id = screen.tabId;
   const t = id && state.tabs.find((x) => x.id === id);
-  const r = state.requests.find((x) => x.kind !== 'handoff' && x.tab === id && !skipped.has(x.id));
+  const r = state.requests.find((x) => x.kind !== 'handoff' && (x.tab === id || !x.tab) && !skipped.has(x.id));
   const offer = t?.offer.origin && !skipped.has(`${id}${t.offer.origin}${t.offer.username}`) ? t.offer : null;
   const key = t?.dialog ? `d${t.dialog.message}` : r ? r.id : offer ? `o${offer.origin}${offer.username}` : null;
   if (key === autoKey) return;
@@ -557,6 +585,19 @@ function requestSheet(r) {
   const deny = btn('拒绝', () => { closeSheet(); safely(call('answer', { request: r.id, ok: false })); }, 'danger');
   if (r.kind === 'unlock') {
     openSheet('解锁密码库', h('p', {}, `${r.agent} ${requestText(r)}。解锁后还会再问你用哪个账号。`), unlockForm(() => closeSheet(), deny));
+  } else if (r.kind === 'ask') {
+    const answer = (reply) => { closeSheet(); safely(call('answer', { request: r.id, ok: true, reply })); };
+    const f = form([field('自己写', { name: 'q', maxLength: 2000, enterKeyHint: 'send', autocomplete: 'off' })], '回答', (v) => { if (!v.q.trim()) throw new Error('先写点内容'); answer(v.q.trim()); });
+    openSheet(`${r.agent} 问你`, h('p', { style: 'overflow-wrap:anywhere;white-space:pre-line' }, r.reason),
+      r.options.length > 0 && h('div', { class: 'list' }, r.options.map((o) => h('button', { class: 'item', onclick: () => answer(o) }, h('span', { class: 'grow wrap' }, o)))), f, btn('不回答', () => { closeSheet(); safely(call('answer', { request: r.id, ok: false })); }));
+  } else if (r.kind !== 'login') {
+    const ok = btn('允许', () => { closeSheet(); safely(call('answer', { request: r.id, ok: true })); }, 'main');
+    const [title, body, hint] = {
+      site: [`允许 ${r.agent} 使用 ${host(r.origin)} 吗？`, null, '同意后，以后用这个网站不再问。可以在设置里取消。'],
+      confirm: [`允许 ${r.agent} 点这个按钮吗？`, r.reason, `在 ${host(r.origin)}。只同意这一次。`],
+      upload: [`允许 ${r.agent} 上传这些文件吗？`, r.reason, `会交给 ${host(r.origin)}。只同意这一次。`],
+    }[r.kind];
+    openSheet(title, body && h('p', { style: 'overflow-wrap:anywhere;white-space:pre-line;font-weight:600' }, body), h('p', { class: 'dim' }, hint), h('div', { class: 'row' }, deny, ok));
   } else {
     const remember = h('input', { type: 'checkbox' });
     openSheet(`允许 ${r.agent} 登录吗？`, h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'grow' }, h('b', { class: 'cut' }, host(r.origin)), h('div', { class: 'dim cut' }, r.username)))),
@@ -579,6 +620,74 @@ function offerSheet(tabId, o) {
   skipOnClose(`${tabId}${o.origin}${o.username}`);
 }
 
+// ==================== 留言、文件、记录 ====================
+function noteSheet(tabId) {
+  const box = h('textarea', { class: 'box', name: 'text', maxLength: 2000, placeholder: '例如：用工作账号，不要动已经发货的订单', 'aria-label': '留言内容' });
+  openSheet('给 AI 留言', h('p', { class: 'dim' }, 'AI 下次操作这个网页时会看到。'), form([box], '发送', async (v) => {
+    if (!v.text.trim()) throw new Error('先写点内容');
+    await call('note', { tab: tabId, text: v.text });
+    closeSheet();
+    toast('已留言');
+  }));
+  box.focus();
+}
+async function textSheet() {
+  const text = await call('pageText').catch((e) => (toast(e.message), null));
+  if (text === null) return;
+  openSheet('页面文字', h('p', { class: 'dim' }, '长按可以只选一部分。'), h('textarea', { class: 'box tall', readOnly: true, value: text, 'aria-label': '页面文字' }),
+    btn('全部复制', () => navigator.clipboard.writeText(text).then(() => { closeSheet(); toast('已复制'); }, () => toast('复制失败，请长按选择')), 'main'));
+}
+const bytes = (n) => n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+const when = (t) => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+async function downloadsSheet() {
+  const list = await call('downloads').catch((e) => (toast(e.message), null));
+  if (!list) return;
+  const row = (d) => {
+    const inside = h('div', { class: 'grow' }, h('div', { class: 'wrap' }, d.name), h('div', { class: 'dim' }, d.state === 'done' ? `${bytes(d.received)} · ${when(d.at)}` : d.state === 'failed' ? '下载失败' : `正在下载 ${bytes(d.received)}${d.total ? ` / ${bytes(d.total)}` : ''}`));
+    return d.state === 'done' ? h('a', { class: 'item', href: `/api/download?id=${encodeURIComponent(d.id)}`, download: d.name }, inside, h('span', { class: 'dim' }, '存到手机')) : h('div', { class: 'item' }, inside);
+  };
+  openSheet('下载的文件', list.length ? h('div', { class: 'list' }, list.map(row)) : h('p', { class: 'dim' }, '这次启动后还没有下载过文件。'), h('p', { class: 'dim' }, '文件都在电脑上，点一下存到手机。'));
+}
+/** 网页点了"选择文件"：从手机上选，先传到电脑，再交给网页。 */
+function chooserSheet(multiple) {
+  const status = h('p', { class: 'dim', role: 'status' }, '从手机里选照片、拍照，或选文件。');
+  const input = h('input', { type: 'file', multiple, onchange: async () => {
+    const files = [...input.files];
+    if (!files.length) return;
+    try {
+      const ids = [];
+      for (const [i, f] of files.entries()) {
+        status.textContent = `正在上传 ${files.length > 1 ? `${i + 1}/${files.length} ` : ''}${f.name}`;
+        const r = await fetch('/api/upload', { method: 'POST', headers: { 'X-Name': encodeURIComponent(f.name) }, body: f }).then((x) => x.json());
+        if (r.error) throw new Error(r.error);
+        ids.push(r.id);
+      }
+      await call('files', { files: ids });
+      closeSheet();
+      toast('已交给网页');
+    } catch (e) { status.textContent = `没有成功：${e.message}`; input.value = ''; }
+  } });
+  openSheet('选择文件', status, h('label', { class: 'btn main file' }, '从手机选择', input));
+}
+async function logSheet(tabId) {
+  const steps = (await call('log').catch((e) => (toast(e.message), null)))?.filter((s) => !tabId || s.tab === tabId);
+  if (!steps) return;
+  const seen = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) { seen.unobserve(e.target); call('log.image', { step: e.target.dataset.id }).then((src) => { if (src) e.target.src = src; }).catch(() => {}); } });
+  const row = (s) => {
+    const img = s.shot && h('img', { alt: '' });
+    if (img) { img.dataset.id = s.id; seen.observe(img); }
+    return h(s.shot ? 'button' : 'div', { class: 'item', ...(s.shot && { onclick: () => stepSheet(s, tabId) }) }, img, h('div', { class: 'grow' }, h('div', { class: 'wrap' }, s.doing), h('div', { class: 'dim cut' }, `${s.agent} · ${s.site || '空白页'} · ${when(s.at)}`), s.error && h('div', { class: 'bad wrap' }, s.error)));
+  };
+  let sure = false;
+  const clear = btn('清空记录', () => { if (!sure) { sure = true; clear.textContent = '再点一次确认清空'; return; } safely(call('log.clear').then(() => logSheet())); }, 'danger');
+  openSheet(tabId ? '这个网页的操作记录' : 'AI 操作记录', h('p', { class: 'dim' }, '最近 7 天，只存在电脑上。你自己操作的部分不记录。'),
+    steps.length ? h('div', { class: 'list' }, steps.map(row)) : h('p', {}, '还没有记录。'), steps.length > 0 && !tabId && clear);
+}
+async function stepSheet(s, tabId) {
+  const src = await call('log.image', { step: s.id }).catch((e) => (toast(e.message), null));
+  if (src) openSheet(s.doing, h('p', { class: 'dim' }, `${s.agent} · ${s.site} · ${when(s.at)}`), s.error && h('p', { class: 'error' }, s.error), h('img', { class: 'big', src, alt: '这一步之后的画面' }), btn('返回列表', () => logSheet(tabId)));
+}
+
 // ==================== 密码库 ====================
 function unlockForm(done, extra, label = '解锁') {
   return form([h('input', { name: 'user', autocomplete: 'username', value: 'TabBaton', hidden: true, readOnly: true }), field('主密码', { name: 'p', type: 'password', autocomplete: 'current-password', required: true })], label,
@@ -589,9 +698,41 @@ async function vaultSheet() {
   const list = await call('vault.list').catch((e) => (toast(e.message), null));
   if (!list) return;
   openSheet('账号密码',
-    list.length ? h('div', { class: 'list' }, list.map((e) => h('button', { class: 'item', onclick: () => entrySheet(e) }, h('div', { class: 'grow' }, h('div', { class: 'cut' }, host(e.origin)), h('div', { class: 'dim cut' }, e.username || '（没有用户名）')))))
+    list.length ? h('div', { class: 'list' }, list.map((e) => h('button', { class: 'item', onclick: () => entrySheet(e) }, h('div', { class: 'grow' }, h('div', { class: 'cut' }, host(e.origin)), h('div', { class: 'dim cut' }, e.username || '（没有用户名）')), e.code && h('span', { class: 'dim' }, '有动态码'))))
       : h('p', { class: 'dim' }, '还没有保存账号。在网页上登录后会问你要不要保存，也可以现在手动添加。'),
-    h('div', { class: 'row' }, btn('锁定', () => safely(call('vault.lock').then(closeSheet))), btn('添加账号', () => entryForm(), 'main')));
+    h('div', { class: 'row' }, btn('锁定', () => safely(call('vault.lock').then(closeSheet))), btn('添加账号', () => entryForm(), 'main')), btn('从其他密码管理器导入', () => importSheet()));
+}
+/** 逐字解析 CSV，支持引号、换行和逗号。 */
+function parseCsv(text) {
+  const rows = [[]];
+  let cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n') { rows.at(-1).push(cell); cell = ''; rows.push([]); }
+    else if (c !== '\r') cell += c;
+  }
+  rows.at(-1).push(cell);
+  return rows.filter((r) => r.length > 1);
+}
+function importSheet() {
+  const status = h('p', { role: 'status' });
+  const input = h('input', { type: 'file', accept: '.csv,text/csv', onchange: async () => {
+    try {
+      const [head, ...rows] = parseCsv((await input.files[0].text()).replace(/^\ufeff/, ''));
+      const col = (re) => head.findIndex((x) => re.test(x.trim()));
+      const at = { site: col(/^(url|website|login_uri|网址|网站)$/i), username: col(/^(username|login_username|用户名)$/i), password: col(/^(password|login_password|密码)$/i), totp: col(/^(otpauth|otp|totp|login_totp|one-time password)$/i) };
+      if (at.site < 0 || at.password < 0) throw new Error('看不懂这个文件，需要有网址和密码两列');
+      const items = rows.map((r) => ({ site: r[at.site] ?? '', username: r[at.username] ?? '', password: r[at.password] ?? '', totp: at.totp < 0 ? '' : r[at.totp] ?? '' }));
+      let added = 0, skipped = 0;
+      for (let i = 0; i < items.length; i += 100) { const r = await call('vault.import', { rows: items.slice(i, i + 100) }); added += r.added; skipped += r.skipped; status.textContent = `正在导入 ${added + skipped}/${items.length}`; }
+      status.textContent = `导入了 ${added} 个账号${skipped ? `，跳过 ${skipped} 个（没有密码，或不是 https 网站）` : ''}。现在请删掉这个 CSV 文件，里面的密码没有加密。`;
+    } catch (e) { status.textContent = `没有成功：${e.message}`; }
+    input.value = '';
+  } });
+  openSheet('导入账号', h('p', {}, '先从 Chrome、Apple 密码、1Password 或 Bitwarden 导出 CSV 文件，再在这里选择它。'), status, h('label', { class: 'btn main file' }, '选择 CSV 文件', input));
 }
 function entrySheet(e) {
   let sure = false;
@@ -599,19 +740,29 @@ function entrySheet(e) {
     if (!sure) { sure = true; del.textContent = '再点一次确认删除'; return; }
     safely(call('vault.remove', { entry: e.id }).then(vaultSheet));
   }, 'danger');
-  openSheet(host(e.origin), h('p', { class: 'dim' }, e.username || '（没有用户名）'),
+  openSheet(host(e.origin), h('p', { class: 'dim' }, e.username || '（没有用户名）'), e.code && codeRow(e),
     e.allow.length > 0 && h('div', { class: 'sec' }, h('h3', {}, '不用问就能用它登录的 AI'), h('div', { class: 'list' }, e.allow.map((a) => h('div', { class: 'item' }, h('span', { class: 'grow cut' }, a.name), btn('取消', () => safely(call('vault.disallow', { entry: e.id, agent: a.id }).then(vaultSheet)), 'small'))))),
-    h('div', { class: 'row' }, del, btn('换密码', () => entryForm(e), 'main')));
+    h('div', { class: 'row' }, del, btn('修改', () => entryForm(e), 'main')));
 }
+/** 动态码会过期，点的时候取最新的。 */
+const codeRow = (e) => h('div', { class: 'list' }, h('button', { class: 'item', onclick: async (ev) => {
+  const row = ev.currentTarget, now = (await call('vault.list').catch(() => [])).find((x) => x.id === e.id)?.code;
+  if (!now) return;
+  row.querySelector('.code').textContent = now;
+  navigator.clipboard?.writeText(now).then(() => toast('已复制'), () => {});
+} }, h('span', { class: 'grow' }, '动态验证码'), h('span', { class: 'code' }, e.code), h('span', { class: 'dim' }, '刷新并复制')));
+const randomPassword = () => { const set = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789-_!@#'; let s = ''; while (s.length < 20) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 244 && s.length < 20) s += set[b % 61]; return s; };
 function entryForm(e) {
-  openSheet(e ? '换密码' : '添加账号', form([
+  const pw = field(e ? '新密码（不改就留空）' : '密码', { name: 'password', type: 'password', required: !e, autocomplete: 'off' }), input = pw.querySelector('input');
+  openSheet(e ? '修改账号' : '添加账号', form([
     field('网站', { name: 'site', value: e?.origin ?? '', readOnly: !!e, required: true, placeholder: 'example.com', inputMode: 'url' }),
     field('用户名', { name: 'username', value: e?.username ?? '', readOnly: !!e, autocomplete: 'off' }),
-    field('密码', { name: 'password', type: 'password', required: true, autocomplete: 'off' })], '保存', async (v) => { await call('vault.put', v); await vaultSheet(); toast('已保存'); }));
+    pw, btn('生成一个强密码', () => { input.type = 'text'; input.value = randomPassword(); }),
+    field(e?.code ? '动态码密钥（不改就留空）' : '动态码密钥（可以不填）', { name: 'totp', autocomplete: 'off', placeholder: '网站给的密钥或 otpauth:// 链接' })], '保存', async (v) => { if (!v.totp) delete v.totp; await call('vault.put', v); await vaultSheet(); toast('已保存'); }));
 }
 async function fillSheet(t) {
   const saved = state.vault.unlocked ? (await call('vault.list').catch(() => [])).filter((e) => host(e.origin) === host(t.url)) : [];
-  const fill = (data) => call('fill', data).then((r) => { closeSheet(); toast(r.password ? '已填好，检查后点登录' : '已填用户名，下一步再填密码'); });
+  const fill = (data) => call('fill', data).then((r) => { closeSheet(); toast(r.code ? '已填动态验证码' : r.password ? '已填好，检查后点登录' : '已填用户名，下一步再填密码'); });
   const manual = form([field('用户名', { name: 'username', autocomplete: 'username' }), field('密码', { name: 'password', type: 'password', autocomplete: 'current-password', required: true }),
     state.vault.unlocked && h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'save', checked: true }), '保存这个账号')], '填进网页', (v) => fill({ username: v.username, password: v.password, save: !!v.save }));
   openSheet(`填 ${host(t.url)} 的账号`,
@@ -624,12 +775,23 @@ async function fillSheet(t) {
 async function settingsSheet() {
   const s = await call('settings').catch((e) => (toast(e.message), null));
   if (!s) return;
-  const ago = (t) => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const ago = when;
+  const rule = (key, label, hint) => h('label', { class: 'item' }, h('span', { class: 'grow' }, label, h('span', { class: 'dim' }, hint)), h('input', { type: 'checkbox', checked: s.rules[key], onchange: (e) => safely(call('rules', { [key]: e.target.checked })) }));
+  const setBlocked = (blocked) => call('rules', { blocked }).then(settingsSheet);
   const remove = (label, op, data) => { let sure = false; const b = btn(label, () => { if (!sure) { sure = true; b.textContent = '确认移除'; return; } safely(call(op, data).then(settingsSheet)); }, 'small danger'); return b; };
   openSheet('设置',
     h('div', { class: 'sec' }, h('h3', {}, '通知'), h('div', { class: 'list' }, h('div', { class: 'item' }, h('span', { class: 'grow' }, 'AI 需要你时通知我'), btn(s.push ? '关闭' : '打开', () => safely(togglePush(s).then(settingsSheet)), `small ${s.push ? '' : 'main'}`)))),
+    h('div', { class: 'sec' }, h('h3', {}, 'AI 的规则'), h('div', { class: 'list' },
+      rule('confirmRisky', '重要按钮先问我', '付款、删除、发送、发布这类按钮。按名字识别，可能有漏掉的'),
+      rule('askSites', '用新网站先问我', '每个 AI 第一次用某个网站时'),
+      rule('ownTabs', '只能用自己打开的网页', '看不到你和其他 AI 打开的'))),
+    h('div', { class: 'sec' }, h('h3', {}, '禁止 AI 使用的网站'), s.rules.blocked.length > 0 && h('div', { class: 'list' }, s.rules.blocked.map((b) => h('div', { class: 'item' }, h('span', { class: 'grow cut' }, b), btn('取消', () => safely(setBlocked(s.rules.blocked.filter((x) => x !== b))), 'small')))),
+      form([field('网站，包括它的子域名', { name: 'site', placeholder: 'bank.example.com', inputMode: 'url', autocomplete: 'off' })], '禁止', async (v) => { if (v.site.trim()) await setBlocked([...s.rules.blocked, v.site.trim()]); })),
     h('div', { class: 'sec' }, h('h3', {}, '已配对的手机'), h('div', { class: 'list' }, s.devices.map((d) => h('div', { class: 'item' }, h('div', { class: 'grow' }, d.name + (d.id === s.me ? '（这台）' : ''), h('div', { class: 'dim' }, `最近连接 ${ago(d.lastSeen)}`)), remove('移除', 'device.remove', { device: d.id }))))),
-    h('div', { class: 'sec' }, h('h3', {}, '能用浏览器的 AI'), s.agents.length ? h('div', { class: 'list' }, s.agents.map((a) => h('div', { class: 'item' }, h('div', { class: 'grow' }, a.name, h('div', { class: 'dim' }, `添加于 ${ago(a.createdAt)}`)), remove('移除', 'agent.remove', { agent: a.id })))) : h('p', { class: 'dim' }, '还没有。在电脑上添加后会显示在这里。')));
+    h('div', { class: 'sec' }, h('h3', {}, '能用浏览器的 AI'), s.agents.length ? h('div', { class: 'list' }, s.agents.map((a) => h('div', { class: 'item' }, h('div', { class: 'grow' }, a.name, h('div', { class: 'dim' }, `添加于 ${ago(a.createdAt)}`), a.sites.length > 0 && h('button', { class: 'dim', style: 'text-decoration:underline;min-height:32px', onclick: () => sitesSheet(a) }, `同意过 ${a.sites.length} 个网站`)), remove('移除', 'agent.remove', { agent: a.id })))) : h('p', { class: 'dim' }, '还没有。在电脑上添加后会显示在这里。')));
+}
+function sitesSheet(a) {
+  openSheet(`${a.name} 能用的网站`, h('div', { class: 'list' }, a.sites.map((site) => h('div', { class: 'item' }, h('span', { class: 'grow cut' }, site), btn('取消', () => safely(call('agent.forget', { agent: a.id, site }).then(() => { a.sites = a.sites.filter((x) => x !== site); return a.sites.length ? sitesSheet(a) : settingsSheet(); })), 'small')))), btn('返回设置', () => settingsSheet()));
 }
 async function togglePush(s) {
   if (s.push) return call('push.off');

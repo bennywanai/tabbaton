@@ -8,6 +8,8 @@ export const config = {
   home,
   profile: join(home, 'chrome'),
   downloads: join(home, 'downloads'),
+  /** 手机传上来、准备交给网页的文件，重启时清空。 */
+  uploads: join(home, 'uploads'),
   /** 手机端。只监听本机，由 tailscale serve 加上 HTTPS 后提供给手机。 */
   phonePort: Number(process.env.TABBATON_PHONE_PORT ?? 47900),
   /** AI 与命令行。只监听本机，不要对外转发。 */
@@ -18,5 +20,5 @@ export const config = {
 };
 
 export function ensureHome() {
-  for (const dir of [config.home, config.profile, config.downloads]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [config.home, config.profile, config.downloads, config.uploads]) mkdirSync(dir, { recursive: true, mode: 0o700 });
 }

@@ -17,6 +17,15 @@ const PAGES: Record<string, (port: number) => string> = {
   '/signup': () => page(`<form><input name=user><input type=password><input type=password></form>`),
   '/frames': (port) => page(`<h1>外层</h1><div style="height:90px"></div><iframe title="跨站" style="border:5px solid;margin-left:20px" width=300 height=200 src="http://localhost:${port}/inner"></iframe>`),
   '/inner': () => page(`<button style="width:150px;height:50px" onclick="this.textContent='内层点到了'">内层按钮</button><form><input name=user autocomplete=username><input type=password></form>`),
+  '/tools': () => page(`<h1>工具</h1><p id=out>空</p><input type=file id=file aria-label="附件" onchange="out.textContent='文件='+[...files].map(f=>f.name+f.size)" style="display:block">
+    <button onclick="file.click()">传文件</button><a href="/file.txt" download>下载报告</a>
+    <div role=button tabindex=0 onmouseenter="out.textContent='悬停了'" style="width:120px;height:40px">菜单</div>
+    <div role=button tabindex=0 id=src draggable=true ondragstart="event.dataTransfer.setData('text','货')" style="width:120px;height:40px">拖我</div>
+    <div role=button tabindex=0 ondragover="event.preventDefault()" ondrop="event.preventDefault();out.textContent='放下='+event.dataTransfer.getData('text')" style="width:120px;height:40px">放这里</div>
+    <button ondblclick="out.textContent='双击了'">双击我</button><button onclick="out.textContent='删掉了'">删除订单</button>
+    <button onclick="fetch('/api',{method:'POST',body:'a=1'}).then(r=>r.json()).then(j=>out.textContent='接口='+j.ok)">请求</button>
+    <form onsubmit="event.preventDefault();out.textContent='发出去了'"><input aria-label="评论"><button>发布</button></form>`),
+  '/otp': () => page(`<h1>两步验证</h1><form method=post action=/welcome><input name=code autocomplete=one-time-code aria-label="验证码"><button>继续</button></form>`),
   '/covered': () => page(`<button style="width:200px;height:60px">下面的按钮</button><div style="position:fixed;inset:0;background:#0008">遮罩层</div>`),
 };
 
@@ -30,6 +39,8 @@ export async function setup() {
     for await (const c of req) b += c;
     if (req.method === 'POST') posts.push(new URLSearchParams(b).toString());
     const port = (site.address() as AddressInfo).port;
+    if (req.url === '/api') return void res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'sid=SECRETCOOKIE' }).end('{"ok":"好"}');
+    if (req.url === '/file.txt') return void res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="report.txt"' }).end('report-content');
     const f = PAGES[req.url!];
     res.writeHead(200, { 'Content-Type': 'text/html' }).end(f ? f(port) : page(`<h1>欢迎</h1>`));
   });

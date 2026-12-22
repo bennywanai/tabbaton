@@ -1,11 +1,15 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { extname, join } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { equal, type App } from './app.ts';
-import { UserError, type Tab } from './browser.ts';
+import { equal, siteOf, type App } from './app.ts';
+import { safeName, UserError, type Tab } from './browser.ts';
+import { config } from './config.ts';
 import { handleMcp } from './mcp.ts';
-import type { Device } from './store.ts';
+import { newId, type Device } from './store.ts';
+import { parseTotp, totp } from './totp.ts';
 import { loginOrigin } from './vault.ts';
 
 const PUBLIC = join(import.meta.dirname, '../public');
@@ -15,6 +19,7 @@ const HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache',
 };
 const COOKIE = 'tabbaton';
+const MAX_UPLOAD = 200 * 1024 * 1024;
 
 const json = (res: ServerResponse, status: number, body: unknown, headers = {}) =>
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }).end(JSON.stringify(body));
@@ -46,7 +51,8 @@ export function agentServer(app: App) {
       }
       if (!equal(bearer(req) ?? '', app.store.data.adminToken)) return json(res, 401, { error: 'unauthorized' });
       if (req.method === 'POST' && path === '/admin/pair') return json(res, 200, { code: app.newPairCode() });
-      if (req.method === 'POST' && path === '/admin/agent') return json(res, 200, { token: app.addAgent(String((await body(req)).name || 'AI')).token });
+      if (req.method === 'POST' && path === '/admin/agent') { const { token, agent } = app.addAgent(String((await body(req)).name || 'AI')); return json(res, 200, { token, id: agent.id }); }
+      if (req.method === 'POST' && path === '/admin/agent-remove') { app.removeAgent(String((await body(req)).id)); return json(res, 200, {}); }
       if (path === '/admin/status') return json(res, 200, {
         tabs: app.browser.list().length, phones: app.store.data.devices.map((d) => d.name), agents: app.store.data.agents.map((a) => a.name),
         vault: !app.vault.exists ? '未设置' : app.vault.unlocked ? '已解锁' : '已锁定',
@@ -63,6 +69,10 @@ type Client = { ws: WebSocket; device: Device; visible: boolean; tab: Tab | null
 
 export function phoneServer(app: App) {
   const clients = new Set<Client>();
+  /** 手机传上来的文件：编号 → 电脑上的路径。 */
+  const uploads = new Map<string, string>();
+  rmSync(config.uploads, { recursive: true, force: true });
+  mkdirSync(config.uploads, { recursive: true, mode: 0o700 });
   app.phoneVisible = () => [...clients].some((c) => c.visible);
   app.viewers = (id) => [...clients].filter((c) => c.tab?.id === id).length;
 
@@ -78,7 +88,28 @@ export function phoneServer(app: App) {
           const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
           return json(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=${r.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000${secure}` });
         }
+        if (path === '/api/upload') {
+          if (!app.device(cookie(req))) return json(res, 401, { error: '请先配对' });
+          const id = newId(), dir = join(config.uploads, id);
+          mkdirSync(dir, { mode: 0o700 });
+          let name = 'file';
+          try { name = safeName(decodeURIComponent(String(req.headers['x-name'] ?? ''))); } catch { /* 用默认名 */ }
+          let size = 0;
+          try {
+            await pipeline(req, async function* (src) { for await (const c of src) { size += c.length; if (size > MAX_UPLOAD) throw new UserError('文件太大，最多 200 MB'); yield c; } }, createWriteStream(join(dir, name), { mode: 0o600 }));
+          } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
+          uploads.set(id, join(dir, name));
+          return json(res, 200, { id });
+        }
         return json(res, 404, { error: 'not found' });
+      }
+      if (path === '/api/download') {
+        const d = app.device(cookie(req)) && app.browser.downloads.find((x) => x.id === new URL(req.url!, 'http://x').searchParams.get('id') && x.state === 'done');
+        const st = d && statSync(d.path, { throwIfNoEntry: false });
+        if (!d || !st) return json(res, 404, { error: '文件不在了' });
+        // 一律当附件，不在本页面的来源里打开网页下载来的内容。
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': st.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(d.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'no-store' });
+        return void (await pipeline(createReadStream(d.path), res).catch(() => {}));
       }
       if (path === '/api/me') return json(res, 200, { paired: !!app.device(cookie(req)) });
       const file = path === '/' ? 'index.html' : path.slice(1);
@@ -111,11 +142,13 @@ export function phoneServer(app: App) {
   const state = () => ({
     t: 'state',
     tabs: app.browser.list().map((t) => ({
-      id: t.id, title: t.title, url: t.url, loading: t.loading, mode: t.mode, control: t.control, dialog: t.dialog,
+      id: t.id, title: t.title, url: t.url, loading: t.loading, mode: t.mode, control: t.control, dialog: t.dialog, private: !!t.context, notes: app.notes(t.id),
       agent: t.lastAgent && { name: t.lastAgent.name, doing: t.lastAgent.doing, ago: Date.now() - t.lastAgent.at },
       offer: (({ origin, username }) => ({ origin, username }))(app.offers.get(t.id) ?? { origin: '', username: '' }),
     })),
     requests: app.pending(),
+    paused: app.browser.paused,
+    downloads: app.browser.downloads.filter((d) => d.state === 'running').length,
     vault: { exists: app.vault.exists, unlocked: app.vault.unlocked },
   });
   let queued: NodeJS.Timeout | null = null;
@@ -190,6 +223,7 @@ export function phoneServer(app: App) {
     const frame = (b: Buffer) => { latest = b; flush(); };
     const pointer = (x: number, y: number) => c.send({ t: 'pointer', x, y });
     const notice = (text: string) => c.send({ t: 'notice', text });
+    const chooser = (x: { multiple: boolean }) => { if (tab.control === 'human') c.send({ t: 'chooser', multiple: x.multiple }); };
     const closed = () => { unview(c); c.send({ t: 'closed' }); };
     let last = '', polling = false;
     const poll = setInterval(async () => {
@@ -201,8 +235,8 @@ export function phoneServer(app: App) {
         if (s !== last) { last = s; c.send({ t: 'fields', list }); }
       } catch { /* 页面正在跳转 */ } finally { polling = false; }
     }, 300);
-    tab.on('frame', frame).on('pointer', pointer).on('notice', notice).once('closed', closed);
-    c.off = () => { clearInterval(poll); tab.off('frame', frame).off('pointer', pointer).off('notice', notice).off('closed', closed); acks.delete(c); };
+    tab.on('frame', frame).on('pointer', pointer).on('notice', notice).on('chooser', chooser).once('closed', closed);
+    c.off = () => { clearInterval(poll); tab.off('frame', frame).off('pointer', pointer).off('notice', notice).off('chooser', chooser).off('closed', closed); acks.delete(c); };
     acks.set(c, ack);
   }
   const acks = new Map<Client, () => void>();
@@ -252,22 +286,49 @@ export function phoneServer(app: App) {
       await t.navigate(str(m.to));
     },
 
-    open: async (c, m) => { const t = await app.browser.open(str(m.url || 'about:blank'), 'phone', false); return t.id; },
+    open: async (c, m) => { const t = await app.browser.open(str(m.url || 'about:blank'), 'phone', false, { private: !!m.private }); return t.id; },
     close: (c, m) => app.browser.get(str(m.tab)).close(),
     mode: (c, m) => human(c).setMode(m.mode === 'desktop' ? 'desktop' : 'phone'),
     take: (c) => app.take(cur(c)),
     giveBack: (c) => app.giveBack(cur(c)),
-    answer: (c, m) => app.answer(str(m.request), !!m.ok, !!m.remember),
+    answer: (c, m) => app.answer(str(m.request), !!m.ok, !!m.remember, m.reply === undefined ? '' : str(m.reply, 2000)),
+    pause: (c, m) => app.pause(!!m.on),
+    note: (c, m) => { const text = str(m.text, 2000).trim(); if (text) app.note(app.browser.get(str(m.tab)), text); },
+    files: (c, m) => {
+      const t = human(c);
+      const paths = (Array.isArray(m.files) ? m.files : []).slice(0, 20).map((id: any) => { const p = uploads.get(str(id, 40)); if (!p) throw new UserError('文件没有传完，请重试'); return p; });
+      return t.setFiles(paths);
+    },
+    pageText: (c) => { const t = cur(c); return t.lib(t.frameFor(t.session), 'pageText'); },
+    downloads: () => app.browser.downloads.toReversed().map(({ id, name, state, received, total, at }) => ({ id, name, state, received, total, at })),
+    log: () => app.activity.steps.slice(-200).reverse(),
+    'log.image': (c, m) => { const b = app.activity.image(str(m.step, 40)); return b && `data:image/jpeg;base64,${b.toString('base64')}`; },
+    'log.clear': () => app.activity.clear(),
+    rules: (c, m) => {
+      const r: any = {};
+      for (const k of ['askSites', 'confirmRisky', 'ownTabs']) if (typeof m[k] === 'boolean') r[k] = m[k];
+      if (Array.isArray(m.blocked)) r.blocked = [...new Set(m.blocked.slice(0, 200).map((s: any) => { const v = str(s, 200).trim(); const h = siteOf(/^https?:/.test(v) ? v : `https://${v}`); if (!h) throw new UserError(`网址不对：${v}`); return h; }))];
+      app.setRules(r);
+    },
+    'agent.forget': (c, m) => { const a = app.store.data.agents.find((x) => x.id === str(m.agent)); if (a) { a.sites = (a.sites ?? []).filter((x) => x !== m.site); app.store.save(); } },
     thumb: async (c, m) => { const t = app.browser.get(str(m.tab)); return `data:image/jpeg;base64,${(await t.screenshot(45, t.mode === 'phone' ? 0.45 : 0.2)).toString('base64')}`; },
 
     'vault.create': async (c, m) => { await app.vault.create(str(m.password)); app.changed(); },
     'vault.unlock': (c, m) => app.unlock(str(m.password)),
     'vault.lock': () => { app.vault.lock(); app.changed(); },
-    'vault.list': () => app.vault.list().map(({ password, ...e }) => ({ ...e, allow: e.allow.map((id) => ({ id, name: app.store.data.agents.find((a) => a.id === id)?.name ?? '已移除的 AI' })) })),
+    'vault.list': () => app.vault.list().map(({ password, totp: t, ...e }) => ({ ...e, code: t ? totp(parseTotp(t)) : '', allow: e.allow.map((id) => ({ id, name: app.store.data.agents.find((a) => a.id === id)?.name ?? '已移除的 AI' })) })),
     'vault.put': (c, m) => {
       const origin = loginOrigin(/^https?:/.test(m.site) ? str(m.site) : `https://${str(m.site)}`);
       if (!origin) throw new UserError('网址不对，需要 https 网站');
-      app.vault.put(origin, str(m.username, 300), str(m.password, 1000));
+      app.vault.put(origin, str(m.username, 300), str(m.password, 1000), m.totp === undefined ? undefined : str(m.totp, 500).trim());
+    },
+    'vault.import': (c, m) => {
+      let added = 0, skipped = 0;
+      for (const r of (Array.isArray(m.rows) ? m.rows : []).slice(0, 200)) {
+        const origin = typeof r?.site === 'string' ? loginOrigin(/^https?:/.test(r.site) ? r.site : `https://${r.site}`) : null;
+        try { if (!origin) throw 0; app.vault.put(origin, str(r.username, 300), str(r.password, 1000), r.totp ? str(r.totp, 500) : undefined); added++; } catch { skipped++; }
+      }
+      return { added, skipped };
     },
     'vault.remove': (c, m) => app.vault.remove(str(m.entry)),
     'vault.disallow': (c, m) => app.vault.setAllowed(str(m.entry), str(m.agent), false),
@@ -277,7 +338,10 @@ export function phoneServer(app: App) {
       if (m.entry) {
         const e = app.vault.get(str(m.entry));
         if (!e) throw new UserError('没有这条账号');
-        return app.fill(t, e);
+        const r = await app.fill(t, e).catch((x) => { if (!e.totp) throw x; return { username: false, password: false, why: x }; });
+        const code = await app.fillCode(t, e);
+        if ('why' in r && !code) throw r.why;
+        return { ...r, code };
       }
       const origin = loginOrigin(t.url);
       if (!origin) throw new UserError('这个页面不是 https，不填密码');
@@ -296,7 +360,8 @@ export function phoneServer(app: App) {
     settings: (c) => ({
       me: c.device.id,
       devices: app.store.data.devices.map(({ id, name, lastSeen }) => ({ id, name, lastSeen })),
-      agents: app.store.data.agents.map(({ id, name, createdAt }) => ({ id, name, createdAt })),
+      agents: app.store.data.agents.map(({ id, name, createdAt, sites }) => ({ id, name, createdAt, sites: sites ?? [] })),
+      rules: app.rules,
       push: !!c.device.push, vapid: app.vapidKey(),
     }),
     'device.remove': (c, m) => app.removeDevice(str(m.device)),

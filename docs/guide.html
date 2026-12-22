@@ -16,7 +16,7 @@
 <div class="wrap doc">
   <nav class="toc" aria-label="目录">
     <b>使用说明</b>
-    <a href="#install">安装</a><a href="#phone">配对手机</a><a href="#agent">接入 AI</a><a href="#view">看画面和操作</a><a href="#takeover">接管和交还</a><a href="#vault">账号密码</a><a href="#tools">AI 能做什么</a><a href="#safety">安全须知</a><a href="#help">常见问题</a><a href="#remove">关闭和卸载</a>
+    <a href="#install">安装</a><a href="#phone">配对手机</a><a href="#agent">接入 AI</a><a href="#view">看画面和操作</a><a href="#takeover">接管和交还</a><a href="#vault">账号密码</a><a href="#rules">给 AI 定规则</a><a href="#files">文件</a><a href="#tools">AI 能做什么</a><a href="#safety">安全须知</a><a href="#help">常见问题</a><a href="#remove">关闭和卸载</a>
   </nav>
   <main class="guide">
     <h1>使用说明</h1>
@@ -61,16 +61,21 @@ npm install</pre></div>
 
     <section id="agent">
       <h2>接入 AI</h2>
-      <p>在 Mac 上运行，名字可以自己取，手机上会用它显示是谁在操作：</p>
-      <div class="cmd"><pre>npm run tabbaton -- agent Claude</pre></div>
-      <p>它会显示两段接入方法，密钥只显示这一次：</p>
-      <ul>
-        <li><b>Claude Code</b>：复制显示的 <code>claude mcp add</code> 命令，在终端运行。</li>
-        <li><b>Codex</b>：把显示的内容加到 <code>~/.codex/config.toml</code>。</li>
-      </ul>
+      <p>在 Mac 上运行其中一条，它会写好这个工具的配置：</p>
+      <div class="tbl"><table>
+        <thead><tr><th>工具</th><th>命令</th></tr></thead>
+        <tbody>
+          <tr><td>Claude Code</td><td><code>npm run tabbaton -- connect claude</code></td></tr>
+          <tr><td>Codex</td><td><code>npm run tabbaton -- connect codex</code></td></tr>
+          <tr><td>Cursor</td><td><code>npm run tabbaton -- connect cursor</code></td></tr>
+          <tr><td>Gemini CLI</td><td><code>npm run tabbaton -- connect gemini</code></td></tr>
+        </tbody>
+      </table></div>
+      <p>其他支持 MCP 的工具，用下面的命令生成地址和密钥，自己填进去。密钥只显示这一次：</p>
+      <div class="cmd"><pre>npm run tabbaton -- agent 名字</pre></div>
       <p>重新打开 AI 工具，然后直接用平常的话交代，例如：</p>
       <div class="cmd"><pre>用 tabbaton 打开店铺后台，用我保存的账号登录，看看今天的订单。需要验证码就叫我。</pre></div>
-      <p>每个 AI 最好单独添加一次，这样可以在手机的“设置”里分别移除。</p>
+      <p>每个 AI 单独接入，可以在手机的“设置”里分别移除。</p>
     </section>
 
     <section id="view">
@@ -84,6 +89,8 @@ npm install</pre></div>
           <tr><td>跳到下一个输入框</td><td>点键盘上方的“下一项”</td></tr>
           <tr><td>换网址</td><td>点底部的网址</td></tr>
           <tr><td>看电脑版页面</td><td>点“⋯”，选“切换为电脑版页面”。页面会刷新</td></tr>
+          <tr><td>复制页面上的文字</td><td>点“⋯”，选“复制页面文字”</td></tr>
+          <tr><td>不带登录状态打开网页</td><td>在首页点“隐私标签页”。关掉后不保留登录和浏览记录，下载的文件会留下</td></tr>
           <tr><td>刷新、前进、复制网址、关闭</td><td>点“⋯”</td></tr>
         </tbody>
       </table></div>
@@ -94,8 +101,11 @@ npm install</pre></div>
       <p>顶部的状态条会显示现在是谁在操作。</p>
       <ul>
         <li><b>AI 需要你</b>：手机收到通知，状态条显示要你做什么。点“接管”开始，做完点“交还 AI”；不想做就点“拒绝”。</li>
+        <li><b>AI 问你问题</b>：直接选一个答案，或自己写。</li>
+        <li><b>你想提醒它</b>：点“⋯”，选“给 AI 留言”。它下次操作这个网页时会看到。</li>
         <li><b>你想插手</b>：AI 正在操作时，先点“接管”，避免误触。AI 停下来以后，直接触摸画面就会接管。</li>
         <li><b>你操作期间</b>：AI 不能动这个网页，其他网页不受影响。</li>
+        <li><b>全部停下</b>：点首页的暂停图标，所有 AI 都不能再操作，直到你点“让 AI 继续”。</li>
         <li><b>忘了交还</b>：手机断开 1 分钟后会自动交还。如果 AI 请你做的事还没做完，就一直等你。</li>
       </ul>
     </section>
@@ -104,6 +114,9 @@ npm install</pre></div>
       <h2>账号密码</h2>
       <h3>保存账号</h3>
       <p>接管网页自己登录一次，之后会问你要不要保存。也可以点首页右上角的钥匙图标，选“添加账号”。</p>
+      <p>账号很多时，点“从其他密码管理器导入”，选择从 Chrome、Apple 密码、1Password 或 Bitwarden 导出的 CSV 文件。导入后记得删掉这个文件，里面的密码没有加密。</p>
+      <h3>动态验证码</h3>
+      <p>用验证器 App 的网站，可以把网站给的密钥填在“动态码密钥”里，之后会自动填 6 位验证码，AI 看不到。和密码放在一起会方便一些，但不如分开放安全，重要账号可以不填。</p>
       <h3>自己填</h3>
       <p>在登录页点底部的钥匙图标，选一个保存的账号，点“填入”，检查后再登录。</p>
       <h3>让 AI 登录</h3>
@@ -113,6 +126,27 @@ npm install</pre></div>
       <p>密码只填进网址完全一致的网站，只有开头的 <code>www.</code> 可以不同。同一家公司的不同子域名要分别保存。</p>
     </section>
 
+    <section id="rules">
+      <h2>给 AI 定规则</h2>
+      <p>在首页右上角的“设置”里改，对所有 AI 生效。</p>
+      <ul>
+        <li><b>重要按钮先问我</b>：付款、删除、发送、发布这类按钮，每次都要你同意。默认打开。它按按钮的名字识别，可能有漏掉的，重要的事还是要自己看着。</li>
+        <li><b>用新网站先问我</b>：每个 AI 第一次用某个网站时问你。</li>
+        <li><b>只能用自己打开的网页</b>：AI 看不到你和其他 AI 打开的网页。</li>
+        <li><b>禁止 AI 使用的网站</b>：例如网上银行。子域名也一起禁止，你自己仍然可以打开。</li>
+      </ul>
+      <p>点首页的时钟图标，可以看 AI 做过的每一步和当时的画面。记录保留 7 天，只存在你的 Mac 上。</p>
+    </section>
+
+    <section id="files">
+      <h2>文件</h2>
+      <ul>
+        <li><b>上传手机里的文件</b>：接管后点网页上的上传按钮，再点“从手机选择”，可以选照片、拍照或选文件。单个文件最大 200 MB。</li>
+        <li><b>AI 上传电脑里的文件</b>：手机会显示文件位置和要交给哪个网站，你同意后才会上传。</li>
+        <li><b>下载的文件</b>：文件存在 Mac 上。在首页点“下载的文件”，再点文件名存到手机。</li>
+      </ul>
+    </section>
+
     <section id="tools">
       <h2>AI 能做什么</h2>
       <p>你不用记这些，AI 会自己选择。</p>
@@ -120,10 +154,12 @@ npm install</pre></div>
         <thead><tr><th>用途</th><th>工具</th></tr></thead>
         <tbody>
           <tr><td>管理网页</td><td><code>browser_tabs</code> <code>browser_open</code> <code>browser_close</code> <code>browser_navigate</code></td></tr>
-          <tr><td>看内容和调试</td><td><code>browser_snapshot</code> <code>browser_screenshot</code> <code>browser_console</code> <code>browser_evaluate</code></td></tr>
-          <tr><td>操作网页</td><td><code>browser_click</code> <code>browser_type</code> <code>browser_select</code> <code>browser_press</code> <code>browser_scroll</code> <code>browser_wait</code> <code>browser_dialog</code> <code>browser_view</code></td></tr>
+          <tr><td>看内容</td><td><code>browser_snapshot</code> <code>browser_find</code> <code>browser_screenshot</code></td></tr>
+          <tr><td>调试网页</td><td><code>browser_console</code> <code>browser_network</code> <code>browser_evaluate</code> <code>browser_emulate</code></td></tr>
+          <tr><td>操作网页</td><td><code>browser_click</code> <code>browser_hover</code> <code>browser_drag</code> <code>browser_type</code> <code>browser_fill_form</code> <code>browser_select</code> <code>browser_press</code> <code>browser_scroll</code> <code>browser_wait</code> <code>browser_dialog</code> <code>browser_view</code></td></tr>
+          <tr><td>文件</td><td><code>browser_downloads</code> <code>browser_pdf</code> <code>browser_upload</code></td></tr>
           <tr><td>用保存的账号登录</td><td><code>browser_login</code></td></tr>
-          <tr><td>请你动手</td><td><code>browser_handoff</code> <code>browser_wait_for_user</code></td></tr>
+          <tr><td>问你或请你动手</td><td><code>browser_ask</code> <code>browser_handoff</code> <code>browser_wait_for_user</code></td></tr>
         </tbody>
       </table></div>
     </section>
@@ -133,7 +169,7 @@ npm install</pre></div>
       <ul>
         <li>账号和密码加密保存在你的 Mac 上，主密码不会保存。</li>
         <li>不要把 47900 和 47901 端口公开到互联网，也不要用 Tailscale Funnel。</li>
-        <li>接入命令里有密钥，不要发给别人。泄露了就在手机“设置”里移除这个 AI，再重新添加。</li>
+        <li>AI 工具的配置里有接入密钥，不要发给别人。泄露了就在手机“设置”里移除这个 AI，再重新添加。</li>
         <li>手机丢了，用另一台已配对的手机在“设置”里移除它，并在 Tailscale 里移除那台设备。</li>
         <li>有终端权限的 AI 和你是同一个系统用户，理论上能读到浏览器的登录状态。只接入你信任的 AI。</li>
       </ul>
@@ -160,7 +196,7 @@ npm install</pre></div>
     </section>
   </main>
 </div>
-<footer><div class="wrap">TabBaton 0.1.0，早期版本。MIT 许可，<a href="https://github.com/bennywanai/tabbaton">源代码</a></div></footer>
+<footer><div class="wrap">TabBaton 0.2.0，早期版本。MIT 许可，<a href="https://github.com/bennywanai/tabbaton">源代码</a></div></footer>
 <script>
 for (const box of document.querySelectorAll('.cmd')) {
   const pre = box.querySelector('pre'), b = document.createElement('button');

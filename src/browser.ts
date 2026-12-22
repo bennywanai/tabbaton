@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, rmSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
 import { Cdp } from './cdp.ts';
 import { config } from './config.ts';
 import { pageLib } from './page-lib.ts';
@@ -8,6 +9,10 @@ import type { Store } from './store.ts';
 export type Mode = 'phone' | 'desktop';
 export type Dialog = { type: string; message: string; defaultPrompt: string };
 export type Captured = { origin: string; username: string; password: string };
+/** 一次网络请求。用户自己操作时发出的，内容不给 AI 看。 */
+export type Net = { id: string; key: string; method: string; url: string; type: string; status: number; mime: string; error: string; start: number; ms: number; human: boolean; body: string; headers: Record<string, string> };
+export type Download = { id: string; name: string; path: string; url: string; tab: string; state: 'running' | 'done' | 'failed'; received: number; total: number; at: number };
+export type Emulate = { dark?: boolean; offline?: boolean; slow?: boolean; latitude?: number; longitude?: number; width?: number; height?: number };
 type Frame = { id: string; session: string; root: boolean };
 
 const WORLD = 'tabbaton';
@@ -16,6 +21,7 @@ const QUALITY = [{ quality: 75, scale: 1 }, { quality: 55, scale: 0.75 }, { qual
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class UserError extends Error {}
+export const PAUSED = '用户在手机上暂停了所有 AI。先停下来，等用户在对话里让你继续。';
 
 /** 只允许普通网页，避免借浏览器读本机文件或改浏览器设置。 */
 export function normalizeUrl(input: string): string {
@@ -45,6 +51,15 @@ export class Tab extends EventEmitter {
   /** 本标签页里出现过的用户密码，给 AI 的文字里一律抹掉。 */
   secrets = new Set<string>();
   captured: Captured | null = null;
+  /** 打开它的 AI；用户自己打开的为空。 */
+  owner = '';
+  /** 隐私标签页：不带已有的登录状态，关掉后什么都不留。 */
+  context = '';
+  net: Net[] = [];
+  /** 网页正在等用户选文件。 */
+  chooser: { node: number; session: string; multiple: boolean } | null = null;
+  #size: { width: number; height: number } | null = null;
+  #netSeq = 0;
   #lastUser: { origin: string; username: string } | null = null;
   #browser: Browser;
   #children = new Map<string, string>(); // iframe 会话 → 父会话
@@ -93,7 +108,8 @@ export class Tab extends EventEmitter {
       this.#changed();
     });
     on('Page.javascriptDialogClosed', () => { this.dialog = null; this.#changed(); });
-    on('Page.fileChooserOpened', () => this.emit('notice', '第一版还不支持上传文件'));
+    this.#watchChooser(this.session);
+    this.#watchNetwork();
     on('Runtime.consoleAPICalled', (e) => this.#log(e.type, e.args.map((a: any) => a.value ?? a.description ?? a.type).join(' ')));
     on('Runtime.exceptionThrown', (e) => this.#log('exception', e.exceptionDetails.exception?.description ?? e.exceptionDetails.text));
     on('Runtime.bindingCalled', (e) => this.#report(e));
@@ -101,7 +117,7 @@ export class Tab extends EventEmitter {
     on('Target.detachedFromTarget', (e) => this.#children.delete(e.sessionId));
 
     // 新窗口在恢复运行之前不会回应命令，所以先全部排好队，再放行，最后一起等结果。
-    const ready = [this.#prepare(this.session), this.applyMode(), this.send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {})];
+    const ready = [this.#prepare(this.session), this.applyMode(), this.send('Network.enable', { maxTotalBufferSize: 20_000_000, maxResourceBufferSize: 5_000_000, maxPostDataSize: 20_000 })];
     if (waiting) ready.push(this.send('Runtime.runIfWaitingForDebugger').catch(() => {}));
     await Promise.all(ready);
   }
@@ -110,6 +126,7 @@ export class Tab extends EventEmitter {
     const s = (m: string, p: object = {}) => this.#cdp.send(m, p, session);
     await Promise.all([
       s('Page.enable'),
+      s('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {}),
       s('Runtime.enable'),
       s('Runtime.addBinding', { name: '__thReport', executionContextName: WORLD }),
       s('Page.addScriptToEvaluateOnNewDocument', { source: `(${pageLib})()`, worldName: WORLD, runImmediately: true }),
@@ -121,11 +138,62 @@ export class Tab extends EventEmitter {
   async #child(e: any, parent: string) {
     const session: string = e.sessionId;
     this.#children.set(session, parent);
+    this.#watchChooser(session);
     this.#cdp.on(`${session}:Runtime.bindingCalled`, (b) => this.#report(b));
     this.#cdp.on(`${session}:Target.attachedToTarget`, (c) => this.#child(c, session));
     this.#cdp.on(`${session}:Target.detachedFromTarget`, (c) => this.#children.delete(c.sessionId));
     // iframe 可能随时消失，出错就算了。
     await Promise.allSettled([this.#prepare(session), this.#emulateSession(session), this.#cdp.send('Runtime.runIfWaitingForDebugger', {}, session)]);
+  }
+
+  #watchChooser(session: string) {
+    this.#cdp.on(`${session}:Page.fileChooserOpened`, (e) => {
+      this.chooser = { node: e.backendNodeId, session, multiple: e.mode === 'selectMultiple' };
+      this.emit('chooser', this.chooser);
+    });
+  }
+  /** 把文件交给网页：指定的文件框，或刚才点开的那个。 */
+  async setFiles(files: string[], ref?: string) {
+    if (ref) {
+      const { frame, id } = await this.#resolve(ref);
+      await this.lib(frame, 'label', id); // 确保页面里的代码已经在
+      const { executionContextId: contextId } = await this.#cdp.send('Page.createIsolatedWorld', { frameId: frame.id, worldName: WORLD }, frame.session);
+      const { result } = await this.#cdp.send('Runtime.evaluate', { expression: `__th.element(${id})`, contextId }, frame.session);
+      if (!result.objectId) throw new UserError('这个元素已经不在页面上了，请重新 browser_snapshot');
+      await this.#cdp.send('DOM.setFileInputFiles', { files, objectId: result.objectId }, frame.session).catch(() => { throw new UserError('这不是选文件的输入框。先点上传按钮，再调用一次 browser_upload，不带 ref'); });
+    } else {
+      const c = this.chooser;
+      if (!c) throw new UserError('页面没有在等文件。先点上传按钮，或用 ref 指定文件输入框');
+      if (files.length > 1 && !c.multiple) throw new UserError('这里只能选一个文件');
+      await this.#cdp.send('DOM.setFileInputFiles', { files, backendNodeId: c.node }, c.session);
+    }
+    this.chooser = null;
+  }
+
+  #watchNetwork() {
+    const on = (m: string, f: (p: any) => void) => this.#cdp.on(`${this.session}:Network.${m}`, f);
+    const find = (id: string) => this.net.findLast((n) => n.id === id);
+    on('requestWillBeSent', (e) => {
+      if (/^(data|blob):/.test(e.request.url)) return;
+      this.net.push({
+        id: e.requestId, key: `r${++this.#netSeq}`, method: e.request.method, url: e.request.url, type: (e.type ?? '').toLowerCase(), status: 0, mime: '', error: '',
+        start: e.timestamp, ms: 0, human: this.control === 'human', body: e.request.postData ?? '', headers: {},
+      });
+      if (this.net.length > 300) this.net.shift();
+    });
+    on('responseReceived', (e) => { const n = find(e.requestId); if (n) { n.status = e.response.status; n.mime = e.response.mimeType; n.headers = e.response.headers; } });
+    on('loadingFinished', (e) => { const n = find(e.requestId); if (n) n.ms = Math.round((e.timestamp - n.start) * 1000); });
+    on('loadingFailed', (e) => { const n = find(e.requestId); if (n) { n.error = e.errorText || '失败'; n.ms = Math.round((e.timestamp - n.start) * 1000); } });
+  }
+  async network(key: string): Promise<string> {
+    const n = this.net.find((x) => x.key === key);
+    if (!n) throw new UserError('没有这个请求，重新调用 browser_network 查看列表');
+    if (n.human) throw new UserError('这是用户自己操作时的请求，内容不提供');
+    const hide = /cookie|authorization|token|secret|api-?key/i;
+    const headers = Object.entries(n.headers).map(([k, v]) => `${k}: ${hide.test(k) ? '(hidden)' : v}`).join('\n');
+    const text = /json|text|javascript|xml|html/.test(n.mime);
+    const body = text ? await this.send('Network.getResponseBody', { requestId: n.id }).then((r: any) => (r.base64Encoded ? Buffer.from(r.body, 'base64').toString() : r.body), () => '（内容已经不在了）') : `（${n.mime || '没有'}内容）`;
+    return this.redact(`${n.method} ${n.url}\n状态 ${n.error || n.status}，${n.ms} 毫秒\n\n${headers}${n.body ? `\n\n发送的内容：\n${n.body.slice(0, 5000)}` : ''}\n\n返回的内容：\n${body.slice(0, 20_000)}`);
   }
 
   async refreshTitle() {
@@ -157,12 +225,12 @@ export class Tab extends EventEmitter {
 
   redact(text: string): string {
     if (this.#pendingSecret) { this.keepSecret(this.#pendingSecret); this.#pendingSecret = ''; }
-    for (const s of this.secrets) text = text.replaceAll(s, '(hidden)').replaceAll(encodeURIComponent(s), '(hidden)');
+    for (const s of this.secrets) for (const v of new Set([s, encodeURIComponent(s), new URLSearchParams({ s }).toString().slice(2), JSON.stringify(s).slice(1, -1)])) text = text.replaceAll(v, '(hidden)');
     return text;
   }
 
   // ---------- 显示方式 ----------
-  metrics() { return this.mode === 'phone' ? this.#browser.phone : DESKTOP; }
+  metrics() { return this.mode === 'phone' ? this.#browser.phone : { ...DESKTOP, ...this.#size }; }
 
   async applyMode() {
     const m = this.metrics();
@@ -193,6 +261,23 @@ export class Tab extends EventEmitter {
     this.#browser.saveTabs();
     this.#changed();
   }
+
+  /** 测试网页用：深色、断网、慢网、定位、窗口大小。 */
+  async emulate(e: Emulate) {
+    if (e.width || e.height) {
+      this.#size = { width: e.width ?? DESKTOP.width, height: e.height ?? DESKTOP.height };
+      this.mode = 'desktop';
+      await this.applyMode();
+      this.#changed();
+    }
+    if (e.dark !== undefined) await this.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: e.dark ? 'dark' : 'light' }] });
+    if (e.offline !== undefined || e.slow !== undefined) await this.send('Network.emulateNetworkConditions', { offline: !!e.offline, latency: e.slow ? 400 : 0, downloadThroughput: e.slow ? 50_000 : -1, uploadThroughput: e.slow ? 25_000 : -1 });
+    if (e.latitude !== undefined && e.longitude !== undefined) {
+      await this.send('Emulation.setGeolocationOverride', { latitude: e.latitude, longitude: e.longitude, accuracy: 20 });
+      await this.#cdp.send('Browser.grantPermissions', { permissions: ['geolocation'], origin: new URL(this.url).origin, ...(this.context && { browserContextId: this.context }) });
+    }
+  }
+  async pdf(): Promise<Buffer> { return Buffer.from((await this.send('Page.printToPDF', { printBackground: true }, 60_000)).data, 'base64'); }
 
   // ---------- 画面 ----------
   async startCast() {
@@ -317,14 +402,20 @@ export class Tab extends EventEmitter {
       this.guard();
       this.lastAgent = { name, at: Date.now(), doing };
       this.#changed();
-      const result = await work();
-      this.lastAgent = { name, at: Date.now(), doing };
-      return result;
+      try {
+        const result = await work();
+        this.emit('step', { agent: name, doing });
+        return result;
+      } catch (e: any) {
+        this.emit('step', { agent: name, doing, error: e instanceof UserError ? this.redact(e.message) : '出错了' });
+        throw e;
+      } finally { this.lastAgent = { name, at: Date.now(), doing }; }
     });
     this.#queue = run.catch(() => {});
     return run;
   }
   guard() {
+    if (this.#browser.paused) throw new UserError(PAUSED);
     if (this.control === 'human') throw new UserError('用户正在手机上操作这个标签页，AI 已暂停。用 browser_wait_for_user 等用户交还。');
   }
 
@@ -402,16 +493,80 @@ export class Tab extends EventEmitter {
     }
   }
 
-  async click(ref: string) {
+  /** 元素的名字；不给 ref 时，是按回车会触发的提交按钮。 */
+  async label(ref?: string, submit = false): Promise<string> {
+    if (!ref) {
+      for (const f of await this.frames()) { const s = await this.lib<string>(f, 'label').catch(() => ''); if (s) return this.redact(s); }
+      return '';
+    }
     const { frame, id } = await this.#resolve(ref);
-    const spot = await this.lib(frame, 'locate', id);
+    return this.redact(await this.lib<string>(frame, 'label', id, submit));
+  }
+
+  async labelAt(x: number, y: number): Promise<string> {
+    return this.redact(await this.lib<string>(this.frameFor(this.session), 'labelAt', x, y).catch(() => ''));
+  }
+  async isSelect(ref: string): Promise<boolean> {
+    const { frame, id } = await this.#resolve(ref);
+    return this.lib(frame, 'isSelect', id);
+  }
+
+  async #spot(ref: string, scroll = true): Promise<{ x: number; y: number }> {
+    const { frame, id } = await this.#resolve(ref);
+    const spot = await this.lib(frame, 'locate', id, scroll);
     if (spot.error === 'stale') throw new UserError('这个元素已经不在页面上了，请重新 browser_snapshot');
     if (spot.error === 'hidden') throw new UserError('这个元素现在不可见');
     if (spot.error) throw new UserError(`元素被 ${this.redact(spot.by)} 挡住了，先关掉它`);
     const o = await this.#offset(frame);
+    return { x: spot.x + o.x, y: spot.y + o.y };
+  }
+  async click(at: string | { x: number; y: number }, double = false) {
+    const p = typeof at === 'string' ? await this.#spot(at) : at;
     this.guard();
-    await this.tapAt(spot.x + o.x, spot.y + o.y);
-    this.emit('pointer', spot.x + o.x, spot.y + o.y);
+    this.chooser = null;
+    if (double) {
+      await this.#mouse('mouseMoved', p);
+      await this.#orDialog((async () => { for (const clickCount of [1, 2]) for (const t of ['mousePressed', 'mouseReleased']) await this.#mouse(t, p, { button: 'left', clickCount }); })());
+    } else await this.tapAt(p.x, p.y);
+    this.emit('pointer', p.x, p.y);
+    await this.settle();
+  }
+  #mouse(type: string, p: { x: number; y: number }, more: object = {}) { return this.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, ...more }); }
+
+  async hover(ref: string) {
+    const p = await this.#spot(ref);
+    this.guard();
+    await this.#mouse('mouseMoved', p);
+    this.emit('pointer', p.x, p.y);
+    await this.settle();
+  }
+
+  /** 先按鼠标方式拖；网页用的是浏览器自带拖放时，改用对应的事件。 */
+  async drag(from: string, to: string) {
+    await this.#spot(to);
+    const a = await this.#spot(from);
+    const b = await this.#spot(to, false);
+    const m = this.metrics();
+    if (b.x < 0 || b.y < 0 || b.x > m.width || b.y > m.height) throw new UserError('两个元素离得太远，不能同时显示在屏幕上。用 browser_emulate 把窗口调大再试');
+    this.guard();
+    let data: any = null;
+    const caught = (e: any) => { data = e.data; };
+    const event = `${this.session}:Input.dragIntercepted`;
+    this.#cdp.on(event, caught);
+    await this.send('Input.setInterceptDrags', { enabled: true });
+    try {
+      await this.#mouse('mouseMoved', a);
+      await this.#mouse('mousePressed', a, { button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 8 && !data; i++) {
+        await this.#mouse('mouseMoved', { x: a.x + ((b.x - a.x) * i) / 8, y: a.y + ((b.y - a.y) * i) / 8 }, { button: 'left', buttons: 1 });
+        await sleep(20);
+      }
+      if (data) for (const type of ['dragEnter', 'dragOver', 'drop']) await this.send('Input.dispatchDragEvent', { type, x: b.x, y: b.y, data });
+      await this.#mouse('mouseReleased', b, { button: 'left', clickCount: 1 });
+    } finally {
+      this.#cdp.off(event, caught);
+      await this.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+    }
     await this.settle();
   }
 
@@ -501,6 +656,12 @@ export class Tab extends EventEmitter {
     throw new UserError(reason === 'many' ? '页面上有多个密码框（像是注册或改密码），不自动填写' : '没有在页面上找到属于这个网站的登录框');
   }
 
+  /** 填动态验证码。返回 false 表示页面上没有验证码框。 */
+  async fillCode(origins: string[], code: string): Promise<boolean> {
+    for (const f of await this.frames()) if ((await this.lib(f, 'fillCode', origins, code).catch(() => 'none')) === 'ok') { this.keepSecret(code); return true; }
+    return false;
+  }
+
   setControl(control: 'agent' | 'human') {
     if (control === this.control) return;
     this.control = control;
@@ -514,6 +675,7 @@ export class Tab extends EventEmitter {
 export class Browser extends EventEmitter {
   cdp!: Cdp;
   tabs = new Map<string, Tab>();
+  downloads: Download[] = [];
   #store: Store;
   #version = '';
   #seq = 0;
@@ -523,6 +685,7 @@ export class Browser extends EventEmitter {
 
   constructor(store: Store) { super(); this.setMaxListeners(0); this.#store = store; }
 
+  get paused() { return this.#store.data.paused; }
   get phone() { return this.#store.data.phone; }
 
   async start() {
@@ -536,7 +699,8 @@ export class Browser extends EventEmitter {
     ]);
     this.cdp.once('close', () => { this.tabs.clear(); if (!this.#closing) this.emit('crash'); });
     this.#version = (await this.cdp.send('Browser.getVersion')).product.split('/')[1];
-    await this.cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: config.downloads });
+    await this.#allowDownloads();
+    this.#watchDownloads();
 
     this.cdp.on(':Target.attachedToTarget', (e) => this.#attached(e));
     this.cdp.on(':Target.targetInfoChanged', ({ targetInfo }) => {
@@ -547,6 +711,7 @@ export class Browser extends EventEmitter {
       const t = this.tabs.get(targetId);
       if (!t) return;
       this.tabs.delete(targetId);
+      if (t.context && !this.list().some((x) => x.context === t.context)) this.cdp.send('Target.disposeBrowserContext', { browserContextId: t.context }).catch(() => {});
       t.emit('closed');
       this.emit('closed', t);
       this.saveTabs();
@@ -572,7 +737,7 @@ export class Browser extends EventEmitter {
     if (this.#hidden.has(targetInfo.targetId)) { this.cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {}); return; }
     const tab = new Tab(this, `t${++this.#seq}`, targetInfo.targetId, sessionId);
     const opener = targetInfo.openerId && this.tabs.get(targetInfo.openerId);
-    if (opener) { tab.mode = opener.mode; tab.control = opener.control; tab.lastAgent = opener.lastAgent; }
+    if (opener) { tab.mode = opener.mode; tab.control = opener.control; tab.lastAgent = opener.lastAgent; tab.owner = opener.owner; tab.context = opener.context; }
     tab.url = targetInfo.url || 'about:blank';
     tab.on('change', () => { this.saveTabs(); this.emit('tabs'); });
     this.tabs.set(targetInfo.targetId, tab);
@@ -583,10 +748,48 @@ export class Browser extends EventEmitter {
     this.emit('tabs');
   }
 
-  async open(url: string, mode: Mode = 'phone', wait = true): Promise<Tab> {
+  #allowDownloads(browserContextId?: string) {
+    return this.cdp.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: config.downloads, eventsEnabled: true, ...(browserContextId && { browserContextId }) });
+  }
+  #watchDownloads() {
+    this.cdp.on(':Browser.downloadWillBegin', (e) => {
+      const tab = this.list().find((t) => t.targetId === e.frameId);
+      this.downloads.push({ id: e.guid, name: safeName(e.suggestedFilename), path: join(config.downloads, e.guid), url: /^https?:/.test(e.url) ? e.url : '', tab: tab?.id ?? '', state: 'running', received: 0, total: 0, at: Date.now() });
+      if (this.downloads.length > 100) this.downloads.shift();
+      tab?.emit('notice', `正在下载 ${safeName(e.suggestedFilename)}`);
+      this.emit('tabs');
+    });
+    this.cdp.on(':Browser.downloadProgress', (e) => {
+      const d = this.downloads.find((x) => x.id === e.guid);
+      if (!d || d.state !== 'running') return;
+      d.received = e.receivedBytes;
+      d.total = e.totalBytes;
+      if (e.state === 'inProgress') return;
+      if (e.state === 'completed') {
+        try { const to = freePath(d.name); renameSync(d.path, to); d.path = to; d.name = basename(to); d.state = 'done'; } catch { d.state = 'failed'; }
+      } else { d.state = 'failed'; rmSync(d.path, { force: true }); }
+      this.emit('tabs');
+    });
+  }
+  /** 把服务自己生成的文件（例如 PDF）也放进下载列表。 */
+  addDownload(name: string, tab: Tab, save: (path: string) => number): Download {
+    const path = freePath(safeName(name));
+    const size = save(path);
+    const d: Download = { id: crypto.randomUUID(), name: basename(path), path, url: '', tab: tab.id, state: 'done', received: size, total: size, at: Date.now() };
+    this.downloads.push(d);
+    this.emit('tabs');
+    return d;
+  }
+
+  async open(url: string, mode: Mode = 'phone', wait = true, opts: { private?: boolean; owner?: string } = {}): Promise<Tab> {
     const target = normalizeUrl(url);
+    let context = '';
+    if (opts.private) {
+      context = (await this.cdp.send('Target.createBrowserContext', { disposeOnDetach: true })).browserContextId;
+      await this.#allowDownloads(context);
+    }
     // 每个标签页用自己的窗口，这样同时开多个也都会持续更新画面。
-    const { targetId } = await this.cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true });
+    const { targetId } = await this.cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true, ...(context && { browserContextId: context }) });
     const tab = await new Promise<Tab>((resolve, reject) => {
       const timer = setTimeout(() => { this.#waiters.delete(targetId); reject(new Error('打开标签页超时')); }, 10_000);
       const done = (t: Tab) => { clearTimeout(timer); this.#waiters.delete(targetId); resolve(t); };
@@ -594,6 +797,8 @@ export class Browser extends EventEmitter {
       const early = this.tabs.get(targetId);
       if (early && this.#ready.has(early)) done(early);
     });
+    tab.context = context;
+    tab.owner = opts.owner ?? '';
     if (mode !== 'phone') { tab.mode = mode; await tab.applyMode(); }
     if (target !== 'about:blank') {
       if (wait) await tab.navigate(target);
@@ -642,7 +847,7 @@ export class Browser extends EventEmitter {
     this.#saveTimer = setTimeout(() => {
       this.#saveTimer = null;
       if (this.#closing || this.cdp.closed) return;
-      const tabs = this.list().filter((t) => /^https?:/.test(t.url)).map((t) => ({ url: t.url, mode: t.mode }));
+      const tabs = this.list().filter((t) => !t.context && /^https?:/.test(t.url)).map((t) => ({ url: t.url, mode: t.mode }));
       if (JSON.stringify(tabs) === JSON.stringify(this.#store.data.tabs)) return;
       this.#store.data.tabs = tabs;
       this.#store.save();
@@ -661,3 +866,10 @@ export class Browser extends EventEmitter {
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, n)));
+
+/** 网页给的文件名不可信：只留最后一段，去掉特殊字符。 */
+export const safeName = (s: string) => basename(s.replaceAll('\\', '/')).replace(/[\x00-\x1f/:]/g, '_').replace(/^\.+/, '').slice(-120) || 'download';
+function freePath(name: string) {
+  const ext = extname(name), stem = name.slice(0, name.length - ext.length);
+  for (let i = 0; ; i++) { const p = join(config.downloads, i ? `${stem} (${i})${ext}` : name); if (!existsSync(p)) return p; }
+}

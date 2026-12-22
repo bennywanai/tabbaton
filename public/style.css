@@ -110,6 +110,19 @@ button.item:active { background: var(--press); }
 .sec { display: grid; gap: 8px; }
 .sec > h3 { font-size: 14px; color: var(--dim); font-weight: 600; margin: 0; }
 
+.item small, .item .dim { display: block; }
+.item .wrap { overflow-wrap: anywhere; }
+.item img { width: 46px; height: 60px; object-fit: cover; object-position: top; border-radius: 6px; border: 1px solid var(--line); flex: none; background: var(--press); }
+.item .bad { color: var(--danger); font-size: 14px; }
+.item input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+textarea.box { width: 100%; min-height: 110px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); color: var(--ink); font: inherit; resize: vertical; }
+textarea.tall { min-height: 46dvh; font-size: 15px; }
+.big { width: 100%; border-radius: var(--r); border: 1px solid var(--line); }
+.btn.file { display: grid; place-items: center; cursor: pointer; }
+.btn.file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.code { font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: .08em; }
+a.item { color: inherit; text-decoration: none; }
+
 #toast { position: fixed; left: 50%; bottom: calc(var(--bottom) + 84px); transform: translate(-50%, 12px); max-width: 86vw; padding: 11px 16px; border-radius: 12px; background: #1c1d1f; color: #fff; font-size: 15px; opacity: 0; pointer-events: none; transition: .2s; z-index: 10; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { *, ::backdrop { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
