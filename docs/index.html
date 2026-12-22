@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TabBaton：AI 和你共用的浏览器</title>
+<meta name="description" content="AI 在你的 Mac 上操作浏览器，你在手机上实时看着，需要时接手。密码加密保存，AI 看不到。">
+<link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="icon.svg" alt="">TabBaton</a>
+  <nav><a href="#password">密码</a><a href="guide.html">使用说明</a><a href="https://github.com/bennywanai/tabbaton">GitHub</a></nav>
+</header>
+<main>
+  <section class="wrap hero">
+    <div>
+      <h1>AI 用浏览器，<br>你在手机上接手</h1>
+      <p class="lead">Claude Code、Codex 在你的 Mac 上打开网页干活。遇到验证码、登录或付款，它会停下来叫你。你在手机上处理完，再交还给它。</p>
+      <a class="go" href="guide.html">查看安装方法</a>
+      <div class="log" aria-live="polite">
+        <h2>演示：AI 这边</h2>
+        <ol id="log"><li class="wait"><code>browser_handoff</code><span>请用户输入短信验证码，等待中</span></li></ol>
+      </div>
+    </div>
+    <div class="phone" id="phone" data-s="call" role="group" aria-label="手机界面演示">
+      <div class="bar" id="bar"><span>Claude：请输入短信验证码</span></div>
+      <div class="site" id="site"><b>输入验证码</b><small>已发送到尾号 0142 的手机</small></div>
+      <div class="foot" id="foot">shop.example</div>
+    </div>
+  </section>
+
+  <section class="band" id="password">
+    <div class="wrap two">
+      <div class="say">
+        <h2>AI 能登录，但看不到密码</h2>
+        <p>账号存在 Mac 上的加密密码库里。AI 只能说“我想登录这个网站”，第一次用某个账号时，要你在手机上点允许。</p>
+        <p>密码由 Mac 直接填进网页，而且只填进网址完全一致的网站。假冒的域名、别的网站嵌进来的登录框，都不会填。</p>
+        <p class="dim">密码还留在页面上时，AI 不能执行脚本；密码以明文显示时，AI 不能截图。</p>
+      </div>
+      <div class="pair">
+        <div class="view"><h3>你在手机上看到</h3><div class="ask"><span>允许 Claude 登录 shop.example 吗？</span><i>拒绝</i><i>允许</i></div></div>
+        <div class="view"><h3>AI 收到的内容</h3><pre>已填入 lin@shop.example 的用户名和密码。
+
+[e1] textbox "邮箱" (value="lin@shop.example")
+[e2] textbox:password "密码" (<mark>value=(hidden)</mark>)
+[e3] button "登录"</pre></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <h2>浏览器在你的 Mac 上，不在别人的云里</h2>
+      <div class="route">
+        <div><b>你的手机</b><p>网页版，苹果和安卓都能用。可以触摸、滑动、用自己的键盘打字。</p></div>
+        <span>Tailscale</span>
+        <div class="mac"><b>你的 Mac</b><p>TabBaton 管理一个单独的 Chrome。登录状态、密码库都存在这里，不影响你平时用的浏览器。</p></div>
+        <span>MCP</span>
+        <div><b>你的 AI</b><p>Claude Code、Codex，或其他支持 MCP 的工具。每个 AI 有自己的密钥，可以单独移除。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap two">
+      <h2>现在还做不到的</h2>
+      <ul class="facts">
+        <li>这是早期版本，真手机上的通知还没有验证过。</li>
+        <li>电脑端只支持 Mac，而且休眠时用不了。</li>
+        <li>不能上传文件，也不支持通行密钥和验证器动态码。</li>
+        <li>Google 等网站可能拒绝在这种浏览器里登录。</li>
+        <li>有终端权限的 AI 和你是同一个系统用户，理论上能读到浏览器的登录状态。TabBaton 防的是 AI 在正常使用中接触密码，不防恶意程序。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="band"><div class="wrap last"><h2>免费开源，装在你自己的 Mac 上</h2><a class="go" href="guide.html#install">查看安装方法</a></div></section>
+</main>
+<footer><div class="wrap">TabBaton 0.1.0，早期版本。MIT 许可，<a href="https://github.com/bennywanai/tabbaton">源代码</a></div></footer>
+<script src="demo.js"></script>
+</body>
+</html>

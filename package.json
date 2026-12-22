@@ -1,0 +1,38 @@
+{
+  "name": "tabbaton",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 和手机共用的一个浏览器",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "tabbaton": "src/cli.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts start",
+    "tabbaton": "node src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-force-exit --test-timeout=30000 test/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "qrcode-terminal": "^0.12.0",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/web-push": "^3.6.4",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2"
+  },
+  "license": "MIT",
+  "homepage": "https://bennywanai.github.io/tabbaton/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bennywanai/tabbaton.git"
+  }
+}

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>使用说明 - TabBaton</title>
+<meta name="description" content="安装 TabBaton、配对手机、接入 Claude Code 和 Codex，以及接管、密码库和常见问题。">
+<link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="icon.svg" alt="">TabBaton</a>
+  <nav><a href="./#password">密码</a><a href="guide.html" aria-current="page">使用说明</a><a href="https://github.com/bennywanai/tabbaton">GitHub</a></nav>
+</header>
+<div class="wrap doc">
+  <nav class="toc" aria-label="目录">
+    <b>使用说明</b>
+    <a href="#install">安装</a><a href="#phone">配对手机</a><a href="#agent">接入 AI</a><a href="#view">看画面和操作</a><a href="#takeover">接管和交还</a><a href="#vault">账号密码</a><a href="#tools">AI 能做什么</a><a href="#safety">安全须知</a><a href="#help">常见问题</a><a href="#remove">关闭和卸载</a>
+  </nav>
+  <main class="guide">
+    <h1>使用说明</h1>
+    <p>先在 Mac 上安装，再配对手机，最后接入 AI。</p>
+
+    <section id="install">
+      <h2>安装</h2>
+      <p>需要准备：</p>
+      <ul>
+        <li>一台 Mac，装好 Google Chrome 和 Node.js 24 或更新版本</li>
+        <li>Mac 和手机都装好 Tailscale，并登录同一个账号</li>
+      </ul>
+      <p>打开终端，依次完成下面三步。</p>
+      <h3>1. 下载并安装依赖</h3>
+      <div class="cmd"><pre>git clone https://github.com/bennywanai/tabbaton.git
+cd tabbaton
+npm install</pre></div>
+      <p>后面的命令都在这个 <code>tabbaton</code> 文件夹里运行。以后不要移动或删除它，后台服务要用。</p>
+      <h3>2. 装成后台服务</h3>
+      <p>装好后马上运行，以后登录 Mac 会自动启动。</p>
+      <div class="cmd"><pre>npm run tabbaton -- install</pre></div>
+      <h3>3. 让手机能访问</h3>
+      <p>只有你 Tailscale 网络里的设备能打开，不会公开到互联网。</p>
+      <div class="cmd"><pre>tailscale serve --bg --https=8443 http://127.0.0.1:47900</pre></div>
+      <p>如果 Tailscale 提示要先启用 HTTPS，按它给出的链接打开，再运行一次。</p>
+    </section>
+
+    <section id="phone">
+      <h2>配对手机</h2>
+      <p>在 Mac 上运行：</p>
+      <div class="cmd"><pre>npm run tabbaton -- pair</pre></div>
+      <p>它会显示二维码、网址和 8 位配对码。配对码 10 分钟内有效，只能用一次，过期了重新运行即可。</p>
+      <ol>
+        <li>手机打开 Tailscale，扫二维码打开网址。</li>
+        <li>把网页添加到主屏幕。iPhone 在 Safari 里点“分享”，选“添加到主屏幕”。</li>
+        <li>从主屏幕打开，输入配对码。</li>
+        <li>第一次使用时设置主密码，至少 8 位。</li>
+        <li>打开右上角的“设置”，在“通知”里点“打开”。</li>
+      </ol>
+      <p class="note">主密码忘了就找不回来，建议存进手机的密码管理器。设好以后，配对新手机除了配对码还要输入主密码。</p>
+    </section>
+
+    <section id="agent">
+      <h2>接入 AI</h2>
+      <p>在 Mac 上运行，名字可以自己取，手机上会用它显示是谁在操作：</p>
+      <div class="cmd"><pre>npm run tabbaton -- agent Claude</pre></div>
+      <p>它会显示两段接入方法，密钥只显示这一次：</p>
+      <ul>
+        <li><b>Claude Code</b>：复制显示的 <code>claude mcp add</code> 命令，在终端运行。</li>
+        <li><b>Codex</b>：把显示的内容加到 <code>~/.codex/config.toml</code>。</li>
+      </ul>
+      <p>重新打开 AI 工具，然后直接用平常的话交代，例如：</p>
+      <div class="cmd"><pre>用 tabbaton 打开店铺后台，用我保存的账号登录，看看今天的订单。需要验证码就叫我。</pre></div>
+      <p>每个 AI 最好单独添加一次，这样可以在手机的“设置”里分别移除。</p>
+    </section>
+
+    <section id="view">
+      <h2>看画面和操作</h2>
+      <p>首页显示所有打开的网页，点一个就能看实时画面。你也可以在底部输入网址，自己打开网页。</p>
+      <div class="tbl"><table>
+        <thead><tr><th>想做什么</th><th>怎么做</th></tr></thead>
+        <tbody>
+          <tr><td>点击、滑动</td><td>直接在画面上操作，和平时用手机一样</td></tr>
+          <tr><td>打字</td><td>点网页里的输入框，键盘会弹出来。没弹出时点底部的键盘图标</td></tr>
+          <tr><td>跳到下一个输入框</td><td>点键盘上方的“下一项”</td></tr>
+          <tr><td>换网址</td><td>点底部的网址</td></tr>
+          <tr><td>看电脑版页面</td><td>点“⋯”，选“切换为电脑版页面”。页面会刷新</td></tr>
+          <tr><td>刷新、前进、复制网址、关闭</td><td>点“⋯”</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="takeover">
+      <h2>接管和交还</h2>
+      <p>顶部的状态条会显示现在是谁在操作。</p>
+      <ul>
+        <li><b>AI 需要你</b>：手机收到通知，状态条显示要你做什么。点“接管”开始，做完点“交还 AI”；不想做就点“拒绝”。</li>
+        <li><b>你想插手</b>：AI 正在操作时，先点“接管”，避免误触。AI 停下来以后，直接触摸画面就会接管。</li>
+        <li><b>你操作期间</b>：AI 不能动这个网页，其他网页不受影响。</li>
+        <li><b>忘了交还</b>：手机断开 1 分钟后会自动交还。如果 AI 请你做的事还没做完，就一直等你。</li>
+      </ul>
+    </section>
+
+    <section id="vault">
+      <h2>账号密码</h2>
+      <h3>保存账号</h3>
+      <p>接管网页自己登录一次，之后会问你要不要保存。也可以点首页右上角的钥匙图标，选“添加账号”。</p>
+      <h3>自己填</h3>
+      <p>在登录页点底部的钥匙图标，选一个保存的账号，点“填入”，检查后再登录。</p>
+      <h3>让 AI 登录</h3>
+      <p>AI 第一次用某个账号时，手机会问你是否允许。勾选“以后用这个账号不再问我”后，这个 AI 可以直接登录。想收回，在“账号密码”里打开这个账号，在这个 AI 旁边点“取消”。</p>
+      <h3>解锁</h3>
+      <p>Mac 重启或服务重启后，密码库会自动锁上，要在手机上输入主密码解锁。也可以随时在“账号密码”里点“锁定”。</p>
+      <p>密码只填进网址完全一致的网站，只有开头的 <code>www.</code> 可以不同。同一家公司的不同子域名要分别保存。</p>
+    </section>
+
+    <section id="tools">
+      <h2>AI 能做什么</h2>
+      <p>你不用记这些，AI 会自己选择。</p>
+      <div class="tbl"><table>
+        <thead><tr><th>用途</th><th>工具</th></tr></thead>
+        <tbody>
+          <tr><td>管理网页</td><td><code>browser_tabs</code> <code>browser_open</code> <code>browser_close</code> <code>browser_navigate</code></td></tr>
+          <tr><td>看内容和调试</td><td><code>browser_snapshot</code> <code>browser_screenshot</code> <code>browser_console</code> <code>browser_evaluate</code></td></tr>
+          <tr><td>操作网页</td><td><code>browser_click</code> <code>browser_type</code> <code>browser_select</code> <code>browser_press</code> <code>browser_scroll</code> <code>browser_wait</code> <code>browser_dialog</code> <code>browser_view</code></td></tr>
+          <tr><td>用保存的账号登录</td><td><code>browser_login</code></td></tr>
+          <tr><td>请你动手</td><td><code>browser_handoff</code> <code>browser_wait_for_user</code></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="safety">
+      <h2>安全须知</h2>
+      <ul>
+        <li>账号和密码加密保存在你的 Mac 上，主密码不会保存。</li>
+        <li>不要把 47900 和 47901 端口公开到互联网，也不要用 Tailscale Funnel。</li>
+        <li>接入命令里有密钥，不要发给别人。泄露了就在手机“设置”里移除这个 AI，再重新添加。</li>
+        <li>手机丢了，用另一台已配对的手机在“设置”里移除它，并在 Tailscale 里移除那台设备。</li>
+        <li>有终端权限的 AI 和你是同一个系统用户，理论上能读到浏览器的登录状态。只接入你信任的 AI。</li>
+      </ul>
+    </section>
+
+    <section id="help">
+      <h2>常见问题</h2>
+      <details><summary>手机打不开网址</summary><p>确认 Mac 没有休眠、手机上的 Tailscale 已连接，并且打开了 Tailscale 的 DNS 选项。再在 Mac 上查看服务状态：</p><div class="cmd"><pre>npm run tabbaton -- status</pre></div></details>
+      <details><summary>收不到通知</summary><p>iPhone 必须从主屏幕打开，不能在 Safari 里用。然后在“设置”里打开通知，并确认手机系统允许它发通知。</p></details>
+      <details><summary>AI 说密码库锁着</summary><p>在手机上打开 TabBaton，输入主密码解锁，AI 就能继续登录。</p></details>
+      <details><summary>网站不让登录，或反复要求验证</summary><p>有些网站会拒绝这种浏览器，Google 比较常见。可以试试接管后自己登录，仍然不行就只能换用平时的浏览器。</p></details>
+      <details><summary>会影响我平时用的 Chrome 吗</summary><p>不会。TabBaton 用单独的浏览器资料，所以平时登录过的网站，要在这里重新登录一次。登录后会一直保留。</p></details>
+      <details><summary>忘了主密码</summary><p>没有办法找回，保存的账号也读不出来。所以请把主密码存进手机的密码管理器。</p></details>
+      <details><summary>有手机 App 吗</summary><p>目前是网页版。添加到主屏幕后有自己的图标，全屏打开。</p></details>
+    </section>
+
+    <section id="remove">
+      <h2>关闭和卸载</h2>
+      <p>只关闭手机访问：</p>
+      <div class="cmd"><pre>tailscale serve --https=8443 off</pre></div>
+      <p>停掉后台服务，并取消自动启动：</p>
+      <div class="cmd"><pre>npm run tabbaton -- uninstall</pre></div>
+      <p>卸载后账号和登录状态还留在 <code>~/Library/Application Support/TabBaton</code>，重新安装可以接着用。确定不要了再删除这个文件夹。</p>
+    </section>
+  </main>
+</div>
+<footer><div class="wrap">TabBaton 0.1.0，早期版本。MIT 许可，<a href="https://github.com/bennywanai/tabbaton">源代码</a></div></footer>
+<script>
+for (const box of document.querySelectorAll('.cmd')) {
+  const pre = box.querySelector('pre'), b = document.createElement('button');
+  b.type = 'button'; b.textContent = '复制';
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(pre.textContent); b.textContent = '已复制'; }
+    catch { getSelection().selectAllChildren(pre); b.textContent = '已选中'; }
+    setTimeout(() => { b.textContent = '复制'; }, 1500);
+  };
+  box.append(b);
+}
+</script>
+</body>
+</html>
